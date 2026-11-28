@@ -131,6 +131,15 @@ type AppState = {
   agentActivity: Record<string, number>;
   /** conversationId -> attached schedules (the monitor badge source). */
   monitorSchedules: Record<string, Array<{ id: string; name: string; status?: string }>>;
+  /** conversationId -> latest reported token usage. */
+  conversationUsage: Record<
+    string,
+    {
+      contextTokens: number | null;
+      promptTokens: number | null;
+      completionTokens: number | null;
+    }
+  >;
   /** Handover lifecycle: disconnect detected → switching → stable. */
   remoteHandover: { phase: "stable" } | { phase: "switching"; since: number; reason: string };
   /** Live adoption state (owned vs adopted registration) — event-driven. */
@@ -169,6 +178,8 @@ type AppState = {
   effortOverrides: Record<string, "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max">;
   /** Images staged for the next send (cleared on send). */
   stagedAttachments: import("../electron/libs/attachments.js").AttachmentView[];
+  /** Non-image file path references staged for the next send (cleared on send). */
+  stagedFiles: import("../electron/libs/attachments.js").FileAttachment[];
   /** The first message of a new chat, shown while its conversation is created. */
   pendingFirstMessage: ChatTextRow | null;
   notice: string | null;
@@ -211,8 +222,12 @@ type AppState = {
   setCwd: (cwd: string) => void;
   setModel: (handle: string) => void;
   setEffort: (effort: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | null) => void;
-  /** Stage image attachments for the active conversation's next send. */
+  /** Stage image or file attachments for the active conversation's next send. */
   pickImages: () => Promise<void>;
+  /** Stage clipboard-pasted images via the same intake pipeline. */
+  pasteImages: (files: File[]) => Promise<void>;
+  removeAttachment: (id: string) => void;
+  removeFile: (id: string) => void;
   refreshComputers: () => Promise<void>;
   refreshExecutionMode: () => Promise<void>;
   /** Seed adoption state from the main process (events only fire on CHANGE —
@@ -278,6 +293,7 @@ const CLEARED = {
   runningConversations: new Set<string>(),
   agentActivity: {},
   monitorSchedules: {},
+  conversationUsage: {},
   remoteAdoption: { kind: "none" },
   remoteAuth: { status: "idle" },
   providers: null,
@@ -301,6 +317,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   modelOverrides: {},
   effortOverrides: {},
   stagedAttachments: [],
+  stagedFiles: [],
   notice: null,
   settingsOpen: false,
   settingsTab: "connection",
@@ -432,6 +449,18 @@ export const useAppStore = create<AppState>((set, get) => ({
               error: event.error ?? null,
             })),
             runningConversations: next,
+            ...(event.usage
+              ? {
+                  conversationUsage: {
+                    ...state.conversationUsage,
+                    [event.conversationId]: {
+                      contextTokens: event.usage.contextTokens,
+                      promptTokens: event.usage.promptTokens ?? null,
+                      completionTokens: event.usage.completionTokens ?? null,
+                    },
+                  },
+                }
+              : {}),
           };
         });
         // The agent may have rewritten its memory during the turn.
@@ -713,10 +742,16 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   send: async (rawText) => {
-    const text = rawText.trim();
+    const rawTrimmed = rawText.trim();
     const state = get();
-    const { agentId, activeId } = state;
-    if (!text || !agentId) return;
+    const { agentId, activeId, stagedAttachments, stagedFiles } = state;
+    if ((!rawTrimmed && stagedAttachments.length === 0 && stagedFiles.length === 0) || !agentId) return;
+    const fileRefs = stagedFiles.map((f) => `[Attached file: ${f.path}]`).join("\n");
+    const text = fileRefs
+      ? rawTrimmed
+        ? `${rawTrimmed}\n\n${fileRefs}`
+        : fileRefs
+      : rawTrimmed || "See attached image.";
     const key = activeId ?? NEW_CHAT;
     // Mid-run sends QUEUE server-side for existing conversations (runtime
     // multiplexes the active session); only the first message is single-flight.
@@ -739,7 +774,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       delete drafts[id];
       delete cwdOverrides[id];
       delete modelOverrides[id];
-      return { drafts, cwdOverrides, modelOverrides };
+      return { drafts, cwdOverrides, modelOverrides, stagedAttachments: [], stagedFiles: [] };
     };
 
     const wasRunning = activeId ? Boolean(state.chats[activeId]?.running) : false;
@@ -780,6 +815,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         otid,
         cwd,
         ...(model ? { model } : {}),
+        ...(stagedAttachments.length > 0 ? { attachments: stagedAttachments } : {}),
         // Explicit environment pick: null = cloud sandbox, object = a
         // registered computer, undefined = the mode's default (omitted).
         ...(pickedEnv !== undefined ? { computer: pickedEnv ?? undefined } : {}),
@@ -809,7 +845,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch (error) {
       // Nothing was sent: put the message back in the composer.
       set((current) => ({
-        drafts: { ...current.drafts, [key]: current.drafts[key] || text },
+        drafts: { ...current.drafts, [key]: current.drafts[key] || rawTrimmed },
+        ...(stagedAttachments.length > 0 && current.stagedAttachments.length === 0
+          ? { stagedAttachments }
+          : {}),
+        ...(stagedFiles.length > 0 && current.stagedFiles.length === 0
+          ? { stagedFiles }
+          : {}),
         notice: errorMessage(error),
         ...(activeId
           ? patchChat(current, activeId, (chat) => ({
@@ -1110,7 +1152,39 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   pickImages: async () => {
     try {
-      const { attachments, skipped } = await api.selectImages();
+      const { attachments, files, skipped } = await api.selectImages({
+        existingCount: get().stagedAttachments.length,
+      });
+      if (skipped.length > 0) set({ notice: skipped.join("\n") });
+      if (attachments.length > 0 || (files && files.length > 0)) {
+        set((state) => ({
+          stagedAttachments: [...state.stagedAttachments, ...attachments].slice(0, 4),
+          stagedFiles: [
+            ...state.stagedFiles,
+            ...(files ?? []).filter((f) => !state.stagedFiles.some((existing) => existing.path === f.path)),
+          ],
+        }));
+      }
+    } catch (error) {
+      set({ notice: errorMessage(error) });
+    }
+  },
+
+  pasteImages: async (files) => {
+    if (files.length === 0) return;
+    try {
+      const MAX_BYTES = 25 * 1024 * 1024;
+      const pastedImages = await Promise.all(
+        files.map(async (file) => ({
+          name: file.name || "pasted-image.png",
+          bytes: file.size > MAX_BYTES ? new Uint8Array(0) : new Uint8Array(await file.arrayBuffer()),
+          byteLength: file.size,
+        })),
+      );
+      const { attachments, skipped } = await api.selectImages({
+        pastedImages,
+        existingCount: get().stagedAttachments.length,
+      });
       if (skipped.length > 0) set({ notice: skipped.join("\n") });
       if (attachments.length > 0) {
         set((state) => ({
@@ -1121,6 +1195,16 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ notice: errorMessage(error) });
     }
   },
+
+  removeAttachment: (id) =>
+    set((state) => ({
+      stagedAttachments: state.stagedAttachments.filter((attachment) => attachment.id !== id),
+    })),
+
+  removeFile: (id) =>
+    set((state) => ({
+      stagedFiles: state.stagedFiles.filter((file) => file.id !== id),
+    })),
 
   setEffort: (effort) =>
     set((state) => {
@@ -1252,6 +1336,23 @@ export function selectModel(state: Selectable, key: string): string | null {
     state.agents.find((agent) => agent.id === state.agentId)?.model ??
     null
   );
+}
+
+/**
+ * Resolve the effective context window: the active agent's limit wins over
+ * the selected model's catalog window; returns null when neither is valid.
+ */
+export function resolveContextWindow(
+  agentWindow: number | null | undefined,
+  modelWindow: number | null | undefined,
+): number | null {
+  if (typeof agentWindow === "number" && Number.isFinite(agentWindow) && agentWindow > 0) {
+    return agentWindow;
+  }
+  if (typeof modelWindow === "number" && Number.isFinite(modelWindow) && modelWindow > 0) {
+    return modelWindow;
+  }
+  return null;
 }
 
 export { EMPTY_CHAT };

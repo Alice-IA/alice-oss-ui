@@ -1,5 +1,5 @@
 import { app, safeStorage } from "electron";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { AppSettings, BackendKind, PermissionMode, SavedConnection, SettingsUpdate } from "../types.js";
@@ -61,6 +61,7 @@ const MAX_RECENT_CWDS = 8;
 const MAX_CONVERSATION_CWDS = 500;
 
 let cache: StoredSettings | null = null;
+let migrationChecked = false;
 
 const CONNECTION_KEY_PREFIX = "savedConnection.";
 
@@ -151,8 +152,29 @@ function settingsPath(): string {
   return join(app.getPath("userData"), "settings.json");
 }
 
+function migrateLegacySettings(): void {
+  try {
+    const current = settingsPath();
+    if (existsSync(current)) return;
+    const legacy = join(app.getPath("appData"), "Lettasphere Desktop", "settings.json");
+    if (!existsSync(legacy)) {
+      console.log("[settings] no legacy settings.json found to migrate");
+      return;
+    }
+    mkdirSync(dirname(current), { recursive: true });
+    copyFileSync(legacy, current);
+    console.log(`[settings] migrated legacy settings.json to ${current}`);
+  } catch (error) {
+    console.warn("[settings] legacy settings migration failed:", error);
+  }
+}
+
 export function load(): StoredSettings {
   if (cache) return cache;
+  if (!migrationChecked) {
+    migrationChecked = true;
+    migrateLegacySettings();
+  }
   try {
     cache = JSON.parse(readFileSync(settingsPath(), "utf8")) as StoredSettings;
   } catch {

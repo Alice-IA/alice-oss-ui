@@ -1,0 +1,135 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { AppBridge } from "../../src/ui/types";
+
+type Store = typeof import("../../src/ui/store");
+
+function createMinimalBridge() {
+  return {
+    platform: "darwin",
+    onEvent: vi.fn(() => () => undefined),
+    getSettings: vi.fn(),
+    updateSettings: vi.fn(),
+    getConnection: vi.fn(),
+    reconnect: vi.fn(),
+    listAgents: vi.fn(),
+    createAgent: vi.fn(),
+    getAgent: vi.fn(),
+    updateAgent: vi.fn(),
+    deleteAgent: vi.fn(),
+    listModels: vi.fn(),
+    listProviders: vi.fn(),
+    connectProvider: vi.fn(),
+    disconnectProvider: vi.fn(),
+    listMemory: vi.fn(),
+    readMemoryFile: vi.fn(),
+    writeMemoryFile: vi.fn(),
+    deleteMemoryFile: vi.fn(),
+    listMemoryHistory: vi.fn(),
+    readMemoryFileAt: vi.fn(),
+    listConversations: vi.fn(),
+    loadHistory: vi.fn().mockResolvedValue({ rows: [], hasMore: false, running: false, activity: null, approvals: [] }),
+    renameConversation: vi.fn(),
+    archiveConversation: vi.fn(),
+    sendMessage: vi.fn(),
+    stopTurn: vi.fn(),
+    respondApproval: vi.fn(),
+    selectDirectory: vi.fn(),
+    getExecutionMode: vi.fn(),
+    listComputers: vi.fn(),
+    getConversationEnv: vi.fn(),
+    setConversationEnv: vi.fn(),
+    setExecutionMode: vi.fn(),
+    getRemoteEnvStatus: vi.fn(),
+    getRemoteEnvName: vi.fn(),
+    setRemoteEnvName: vi.fn(),
+    listRemoteDirectory: vi.fn(),
+    clearBrowseCache: vi.fn(),
+    getConversationCwd: vi.fn(),
+    getDefaultDirectory: vi.fn(),
+    getTargetFolder: vi.fn(),
+    setTargetFolder: vi.fn(),
+    listSavedConnections: vi.fn(),
+    saveCurrentConnection: vi.fn(),
+    switchSavedConnection: vi.fn(),
+    deleteSavedConnection: vi.fn(),
+    getRemoteAdoption: vi.fn(),
+    getRemoteHandover: vi.fn(),
+    adoptRemoteEnv: vi.fn(),
+    getRemoteAuth: vi.fn(),
+    openRemoteAuthUrl: vi.fn(),
+    getPinnedConversations: vi.fn(),
+    togglePinnedConversation: vi.fn(),
+    selectImages: vi.fn(),
+    getReadCursors: vi.fn(),
+    markConversationRead: vi.fn().mockResolvedValue({}),
+    getOsNotifications: vi.fn(),
+    setOsNotifications: vi.fn(),
+    markAllConversationsRead: vi.fn(),
+    listSchedules: vi.fn(),
+    pauseSchedule: vi.fn(),
+    resumeSchedule: vi.fn(),
+    deleteSchedule: vi.fn(),
+    triggerSchedule: vi.fn(),
+    getAllConversationEnvs: vi.fn(),
+    getAgentLayout: vi.fn(),
+    setAgentLayout: vi.fn(),
+    listConversationsFirstPage: vi.fn(),
+    agentRailStatus: vi.fn(),
+    schedulesByConversation: vi.fn(),
+    listMonitors: vi.fn(),
+  } satisfies Record<keyof AppBridge, unknown>;
+}
+
+describe("conversationUsage", () => {
+  let useAppStore: Store["useAppStore"];
+  let resolveContextWindow: Store["resolveContextWindow"];
+
+  beforeEach(async () => {
+    vi.stubGlobal("window", { bridge: createMinimalBridge() });
+    vi.resetModules();
+    ({ useAppStore, resolveContextWindow } = await import("../../src/ui/store"));
+  });
+
+  it("stores turn.finished usage per conversation and preserves it across switches", () => {
+    const { handleEvent, openChat } = useAppStore.getState();
+
+    handleEvent({
+      type: "turn.finished",
+      conversationId: "conv-a",
+      usage: { contextTokens: 12_400, promptTokens: 244_000, completionTokens: 615 },
+    });
+    handleEvent({
+      type: "turn.finished",
+      conversationId: "conv-b",
+      usage: { contextTokens: 3_200 },
+    });
+
+    openChat("conv-a");
+    expect(useAppStore.getState().conversationUsage["conv-a"]).toEqual({
+      contextTokens: 12_400,
+      promptTokens: 244_000,
+      completionTokens: 615,
+    });
+
+    openChat("conv-b");
+    expect(useAppStore.getState().conversationUsage["conv-b"]).toEqual({
+      contextTokens: 3_200,
+      promptTokens: null,
+      completionTokens: null,
+    });
+
+    openChat("conv-a");
+    expect(useAppStore.getState().conversationUsage["conv-a"]).toEqual({
+      contextTokens: 12_400,
+      promptTokens: 244_000,
+      completionTokens: 615,
+    });
+  });
+
+  it("resolves context window with agent limit winning over model catalog, falling back to null", () => {
+    expect(resolveContextWindow(1_000_000, 200_000)).toBe(1_000_000);
+    expect(resolveContextWindow(null, 200_000)).toBe(200_000);
+    expect(resolveContextWindow(0, 200_000)).toBe(200_000);
+    expect(resolveContextWindow(null, null)).toBeNull();
+  });
+});

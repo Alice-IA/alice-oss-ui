@@ -4,15 +4,71 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { modelLabel, relativeTime } from "../lib/format";
 import { useAppStore } from "../store";
 import type { ConnectionState, ConversationSummary } from "../types";
-import { ClockIcon, 
+import {
+  CalendarIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  ClockIcon,
+  FolderIcon,
+  HistoryIcon,
   MemoryIcon,
   MoreIcon,
+  PlugIcon,
   PlusIcon,
+  SendIcon,
   SettingsIcon,
   Spinner,
+  StarIcon,
 } from "./icons";
 
 const isMac = window.bridge.platform === "darwin";
+const MORE_EXPANDED_KEY = "sidebar:more-expanded";
+
+const AGENT_ART: Record<string, string> = {
+  "agent-b499137a": new URL("../assets/agents/agent-b499137a.png", import.meta.url).toString(),
+  "agent-a237fa13": new URL("../assets/agents/agent-a237fa13.png", import.meta.url).toString(),
+  "agent-edc25b5d": new URL("../assets/agents/agent-edc25b5d.png", import.meta.url).toString(),
+  "agent-8e405fb7": new URL("../assets/agents/agent-8e405fb7.png", import.meta.url).toString(),
+  "agent-5b2254e8": new URL("../assets/agents/agent-5b2254e8.png", import.meta.url).toString(),
+  "agent-e6f1a549": new URL("../assets/agents/agent-e6f1a549.png", import.meta.url).toString(),
+};
+
+function artFor(agentId: string): string | undefined {
+  for (const [prefix, url] of Object.entries(AGENT_ART)) {
+    if (agentId.startsWith(prefix)) return url;
+  }
+  return undefined;
+}
+
+function colorFor(name: string): string {
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) | 0;
+  const hues = [210, 265, 320, 15, 40, 90, 140, 175];
+  const hue = hues[Math.abs(hash) % hues.length];
+  return `hsl(${hue} 55% 45%)`;
+}
+
+function initial(name: string): string {
+  const trimmed = name.trim();
+  return trimmed ? trimmed[0]!.toUpperCase() : "?";
+}
+
+function AgentAvatar({ id, name, size = "md" }: { id: string; name: string; size?: "sm" | "md" }) {
+  const art = artFor(id);
+  const dims = size === "sm" ? "h-6 w-6 text-[11px]" : "h-8 w-8 text-xs";
+  if (art) {
+    return <img src={art} alt={name} decoding="async" className={`${dims} shrink-0 rounded-full object-cover`} />;
+  }
+  return (
+    <span
+      className={`${dims} flex shrink-0 items-center justify-center rounded-full font-semibold text-white`}
+      style={{ backgroundColor: colorFor(name) }}
+    >
+      {initial(name)}
+    </span>
+  );
+}
 
 const menuContent =
   "z-50 min-w-[220px] rounded-xl border border-border bg-surface p-1 shadow-elevated";
@@ -20,25 +76,30 @@ const menuItem =
   "flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-sm text-ink-800 outline-none data-[highlighted]:bg-surface-tertiary";
 
 function AgentSwitcher() {
-  // Selection moved to the left AgentRail — this is now an identity card:
-  // current agent's name + model; click opens agent settings. The rail
-  // owns switching; the card owns configuration.
   const agents = useAppStore((state) => state.agents);
   const agentId = useAppStore((state) => state.agentId);
   const models = useAppStore((state) => state.models);
+  const selectAgent = useAppStore((state) => state.selectAgent);
   const setNewAgentOpen = useAppStore((state) => state.setNewAgentOpen);
   const setAgentSettingsOpen = useAppStore((state) => state.setAgentSettingsOpen);
   const current = agents.find((agent) => agent.id === agentId);
 
   return (
-    <div className="flex items-center gap-1.5">
+    <div className="flex items-center gap-1">
       <button
         type="button"
         disabled={!current}
         onClick={() => setAgentSettingsOpen(true)}
-        className="flex min-w-0 flex-1 items-center gap-2 rounded-xl px-2.5 py-2 text-left hover:bg-ink-900/5 transition-colors outline-none disabled:cursor-not-allowed disabled:opacity-50"
+        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition-colors outline-none hover:bg-ink-900/5 disabled:cursor-not-allowed disabled:opacity-50"
         title="Agent settings"
       >
+        {current ? (
+          <AgentAvatar id={current.id} name={current.name} />
+        ) : (
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-surface-tertiary text-xs font-semibold text-muted">
+            ?
+          </span>
+        )}
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-semibold text-ink-900">
             {current?.name ?? "No agent"}
@@ -48,12 +109,47 @@ function AgentSwitcher() {
           </span>
         </span>
       </button>
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger
+          disabled={agents.length === 0}
+          aria-label="Switch agent"
+          title="Switch agent"
+          className="shrink-0 rounded-lg p-1.5 text-muted transition-colors outline-none hover:bg-surface-tertiary hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <ChevronDownIcon className="h-4 w-4" />
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Portal>
+          <DropdownMenu.Content className={menuContent} align="end" sideOffset={6}>
+            <DropdownMenu.Label className="px-3 pb-1 pt-1.5 text-[11px] font-medium uppercase tracking-wider text-muted">
+              Agents
+            </DropdownMenu.Label>
+            {agents.map((agent) => (
+              <DropdownMenu.Item
+                key={agent.id}
+                className={menuItem}
+                onSelect={() => {
+                  if (agent.id !== agentId) void selectAgent(agent.id);
+                }}
+              >
+                <AgentAvatar id={agent.id} name={agent.name} size="sm" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm text-ink-900">{agent.name}</span>
+                  <span className="block truncate text-xs text-muted">
+                    {modelLabel(agent.model, models)}
+                  </span>
+                </span>
+                {agent.id === agentId && <CheckIcon className="h-4 w-4 shrink-0 text-accent" />}
+              </DropdownMenu.Item>
+            ))}
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
+      </DropdownMenu.Root>
       <button
         type="button"
         onClick={() => setNewAgentOpen(true)}
         aria-label="New agent"
         title="New agent"
-        className="shrink-0 rounded-lg p-1.5 text-muted hover:bg-surface-tertiary hover:text-ink-900 transition-colors"
+        className="shrink-0 rounded-lg p-1.5 text-muted transition-colors hover:bg-surface-tertiary hover:text-ink-900"
       >
         <PlusIcon className="h-4 w-4" />
       </button>
@@ -68,7 +164,6 @@ function ConversationItem({
   conversation,
   now,
   pinned,
-  unread,
   onTogglePin,
   onRename,
   onResume,
@@ -76,7 +171,6 @@ function ConversationItem({
   conversation: ConversationSummary;
   now: number;
   pinned: boolean;
-  unread: boolean;
   onTogglePin: (conversation: ConversationSummary) => void;
   onRename: (conversation: ConversationSummary) => void;
   onResume: (conversation: ConversationSummary) => void;
@@ -94,16 +188,14 @@ function ConversationItem({
 
   return (
     <div
-      className={`group relative flex items-center rounded-lg transition-colors ${active ? "bg-ink-900/8" : "hover:bg-ink-900/5"}`}
+      className={`group relative flex items-center rounded-lg border transition-colors ${active ? "border-border bg-surface-tertiary" : "border-transparent hover:bg-ink-900/5"}`}
     >
       <button
         type="button"
         onClick={() => openChat(conversation.id)}
-        className="flex min-w-0 flex-1 items-center gap-2 py-2 pl-2.5 pr-1 text-left outline-none"
+        className="flex min-w-0 flex-1 items-center gap-2 p-2.5 text-left outline-none"
       >
         <span className={`min-w-0 flex-1 truncate text-sm ${active ? "text-ink-900" : "text-ink-800"}`}>
-          {unread && <span className="mr-1 inline-block h-2 w-2 shrink-0 rounded-full bg-accent" title="Unread" />}
-          {pinned && <span className="mr-1 text-accent">★</span>}
           {conversation.title || "New chat"}
           {monitorSchedules.length > 0 && (
             <span
@@ -274,7 +366,6 @@ export function Sidebar() {
   const rawConversations = useAppStore((state) => state.conversations);
   const pinnedConversations = useAppStore((state) => state.pinnedConversations);
   const readCursors = useAppStore((state) => state.readCursors);
-  const activeId = useAppStore((state) => state.activeId);
   const markAllRead = useAppStore((state) => state.markAllRead);
   const togglePinnedConversation = useAppStore((state) => state.togglePinnedConversation);
   const conversations = [...rawConversations].sort((a, b) => {
@@ -296,6 +387,26 @@ export function Sidebar() {
   const [renaming, setRenaming] = useState<ConversationSummary | null>(null);
   const [resuming, setResuming] = useState<ConversationSummary | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const [moreOpen, setMoreOpen] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(MORE_EXPANDED_KEY) === "true";
+    } catch {
+      return false;
+    }
+  });
+  const [filter, setFilter] = useState<"all" | "starred">("all");
+
+  const toggleMore = () => {
+    setMoreOpen((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(MORE_EXPANDED_KEY, String(next));
+      } catch {
+        // ignore storage failures
+      }
+      return next;
+    });
+  };
 
   // Keep the relative timestamps fresh.
   useEffect(() => {
@@ -304,11 +415,19 @@ export function Sidebar() {
   }, []);
 
   const [query, setQuery] = useState("");
-  const visibleConversations = query.trim()
-    ? conversations.filter((conversation) =>
-        (conversation.title || "New chat").toLowerCase().includes(query.trim().toLowerCase()),
-      )
-    : conversations;
+  const visibleConversations = conversations.filter((conversation) => {
+    if (filter === "starred" && !pinnedConversations.includes(conversation.id)) return false;
+    if (query.trim()) {
+      return (conversation.title || "New chat")
+        .toLowerCase()
+        .includes(query.trim().toLowerCase());
+    }
+    return true;
+  });
+
+  const navRowBase =
+    "mt-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm transition-colors";
+  const navRowDisabled = `${navRowBase} text-ink-800 opacity-50 cursor-not-allowed`;
 
   return (
     <aside className="flex w-[272px] shrink-0 flex-col border-r border-border bg-sidebar">
@@ -319,9 +438,9 @@ export function Sidebar() {
           type="button"
           disabled={!agentId}
           onClick={() => openChat(null)}
-          className="mt-2 flex w-full items-center gap-2 rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium text-ink-800 hover:bg-surface-tertiary transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+          className="mt-2 flex w-full items-center gap-2 rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium text-ink-800 transition-colors hover:bg-surface-tertiary disabled:cursor-not-allowed disabled:opacity-50"
         >
-          <PlusIcon className="h-4 w-4" />
+          <PlusIcon className="h-4 w-4 shrink-0" />
           New chat
           <kbd className="ml-auto font-sans text-xs text-muted-light">{isMac ? "⌘N" : "Ctrl+N"}</kbd>
         </button>
@@ -330,47 +449,153 @@ export function Sidebar() {
           disabled={!agentId}
           onClick={openMemory}
           aria-pressed={memoryOpen}
-          className={`mt-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${memoryOpen ? "bg-ink-900/8 text-ink-900" : "text-ink-800 hover:bg-ink-900/5"}`}
+          className={`${navRowBase} disabled:cursor-not-allowed disabled:opacity-50 ${memoryOpen ? "bg-ink-900/8 text-ink-900" : "text-ink-800 hover:bg-ink-900/5"}`}
         >
-          <MemoryIcon className="h-4 w-4" />
+          <MemoryIcon className="h-4 w-4 shrink-0" />
           Memory
+        </button>
+        <button
+          type="button"
+          disabled
+          title="Skills is not available yet"
+          className={navRowDisabled}
+        >
+          <StarIcon className="h-4 w-4 shrink-0" />
+          Skills
         </button>
         <button
           type="button"
           disabled={!agentId}
           onClick={openSchedules}
           aria-pressed={schedulesOpen}
-          className={`mt-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${schedulesOpen ? "bg-ink-900/8 text-ink-900" : "text-ink-800 hover:bg-ink-900/5"}`}
+          className={`${navRowBase} disabled:cursor-not-allowed disabled:opacity-50 ${schedulesOpen ? "bg-ink-900/8 text-ink-900" : "text-ink-800 hover:bg-ink-900/5"}`}
         >
-          <ClockIcon className="h-4 w-4" />
+          <ClockIcon className="h-4 w-4 shrink-0" />
           Schedules
         </button>
+        <button
+          type="button"
+          disabled
+          title="Calendar is not available yet"
+          className={navRowDisabled}
+        >
+          <CalendarIcon className="h-4 w-4 shrink-0" />
+          Calendar
+        </button>
+
+        <button
+          type="button"
+          onClick={toggleMore}
+          aria-expanded={moreOpen}
+          className={`${navRowBase} text-muted hover:bg-ink-900/5 hover:text-ink-800`}
+        >
+          {moreOpen ? (
+            <ChevronDownIcon className="h-4 w-4 shrink-0" />
+          ) : (
+            <ChevronRightIcon className="h-4 w-4 shrink-0" />
+          )}
+          More
+        </button>
+        {moreOpen && (
+          <div className="pl-3">
+            <button
+              type="button"
+              disabled
+              title="Channels is not available yet"
+              className={navRowDisabled}
+            >
+              <SendIcon className="h-4 w-4 shrink-0" />
+              Channels
+            </button>
+            <button
+              type="button"
+              disabled
+              title="Connectors is not available yet"
+              className={navRowDisabled}
+            >
+              <PlugIcon className="h-4 w-4 shrink-0" />
+              Connectors
+            </button>
+            <button
+              type="button"
+              disabled
+              title="Files is not available yet"
+              className={navRowDisabled}
+            >
+              <FolderIcon className="h-4 w-4 shrink-0" />
+              Files
+            </button>
+            <button
+              type="button"
+              disabled
+              title="Archived chats is not available yet"
+              className={navRowDisabled}
+            >
+              <HistoryIcon className="h-4 w-4 shrink-0" />
+              Archived chats
+            </button>
+          </div>
+        )}
       </div>
 
-      {conversations.length > 5 && (
-        <div className="mt-3 flex items-center gap-1.5 px-2.5">
-          <input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search chats…"
-            className="min-w-0 flex-1 rounded-lg bg-surface-tertiary px-3 py-1.5 text-sm text-ink-900 placeholder:text-muted focus:outline-none"
-          />
-          {Object.values(readCursors).length > 0 && (
+      <div className="mt-3 px-2.5">
+        <input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search chats…"
+          className="h-[30px] w-full rounded-xl border border-border bg-surface-secondary px-3 py-1.5 text-xs leading-4 text-ink-900 placeholder:text-muted focus:border-border-hover focus:outline-none"
+        />
+        <div className="mt-2 flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setFilter("all")}
+            aria-pressed={filter === "all"}
+            className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${filter === "all" ? "bg-surface-tertiary text-ink-900" : "text-muted hover:text-ink-800"}`}
+          >
+            All chats
+          </button>
+          <button
+            type="button"
+            onClick={() => setFilter("starred")}
+            aria-pressed={filter === "starred"}
+            className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${filter === "starred" ? "bg-surface-tertiary text-ink-900" : "text-muted hover:text-ink-800"}`}
+          >
+            Starred
+          </button>
+        </div>
+        {Object.values(readCursors).length > 0 && (
+          <div className="mt-1.5">
             <button
               type="button"
               onClick={markAllRead}
               title="Mark all conversations as read"
-              className="shrink-0 rounded-lg px-2 py-1.5 text-xs text-muted hover:bg-surface-tertiary hover:text-ink-900"
+              className="rounded-md px-1.5 py-0.5 text-xs text-muted transition-colors hover:bg-ink-900/5 hover:text-ink-900"
             >
               Mark all read
             </button>
-          )}
-        </div>
-      )}
+          </div>
+        )}
+        <button
+          type="button"
+          disabled
+          title="Multi-select archive is not available yet"
+          className="mt-1.5 flex w-full items-center gap-2 rounded-lg px-2 py-1 text-xs text-muted opacity-50 cursor-not-allowed"
+        >
+          <HistoryIcon className="h-3.5 w-3.5 shrink-0" />
+          Archive several...
+        </button>
+      </div>
 
-      <nav className="mt-3 min-h-0 flex-1 overflow-y-auto px-2.5 pb-2">
+      <div className="mt-3 px-5 pb-1 text-[11px] font-medium uppercase tracking-wider text-muted">
+        CHATS
+      </div>
+
+      <nav className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-2">
         {agentId && conversationsLoaded && visibleConversations.length === 0 && query.trim() && (
           <p className="px-2.5 py-3 text-xs text-muted">No chats match "{query.trim()}".</p>
+        )}
+        {agentId && conversationsLoaded && visibleConversations.length === 0 && !query.trim() && filter === "starred" && conversations.length > 0 && (
+          <p className="px-2.5 py-3 text-xs text-muted">No starred chats yet.</p>
         )}
         {agentId && conversationsLoading && (
           <p className="px-2.5 py-3 text-xs text-muted">Loading chats…</p>
@@ -388,10 +613,6 @@ export function Sidebar() {
               conversation={conversation}
               now={now}
               pinned={pinnedConversations.includes(conversation.id)}
-              unread={
-                conversation.id !== activeId &&
-                (readCursors[conversation.id] ?? 0) < conversation.updatedAt
-              }
               onTogglePin={(item) => togglePinnedConversation(item.id)}
               onRename={setRenaming}
               onResume={setResuming}

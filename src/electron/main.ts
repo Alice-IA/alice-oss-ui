@@ -113,9 +113,9 @@ function buildTitle(): string {
     const sha = execSync("git rev-parse --short HEAD", { cwd: app.getAppPath() })
       .toString()
       .trim();
-    return `Lettasphere Desktop v${app.getVersion()} (${sha})`;
+    return `Alice Desktop v${app.getVersion()} (${sha})`;
   } catch {
-    return `Lettasphere Desktop v${app.getVersion()}`;
+    return `Alice Desktop v${app.getVersion()}`;
   }
 }
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { NEW_CHAT, useAppStore } from "../store";
 import type { ComputerSelectorField } from "../types";
-import { ChevronDownIcon } from "./icons";
+import { MonitorIcon } from "./icons";
 
 /**
  * Per-conversation execution environment: the app server (this computer) or a
@@ -186,32 +186,45 @@ export function EnvironmentPicker() {
       return computer.name !== ownRemote.effectiveName;
     });
 
-  if (!isCloud) return null;
+  if (!isCloud) {
+    return (
+      <button
+        type="button"
+        disabled
+        aria-label="Execution target"
+        title="Execution target: This computer (switch to Letta Cloud in Settings to pick remote computers or sandbox)"
+        className="inline-flex h-7 w-7 shrink-0 cursor-not-allowed items-center justify-center rounded-lg text-muted opacity-45"
+      >
+        <MonitorIcon className="h-4 w-4" />
+      </button>
+    );
+  }
 
   const choose = (selector: ComputerSelectorField | null | undefined) => {
     void pickEnvironment(selector);
     setOpen(false);
   };
 
+  const targetLabel =
+    handover.phase === "switching"
+      ? "Connection lost — switching…"
+      : envOverride === null
+        ? "Cloud sandbox"
+        : current || defaultTargetLabel();
+
   return (
     <div ref={rootRef} className="relative">
       <button
         type="button"
         onClick={() => setOpen(!open)}
-        title="Where this conversation runs — the app server (this computer) or a registered machine"
-        className="chip"
+        aria-label={`Execution target: ${targetLabel}`}
+        title={`Execution target: ${targetLabel}`}
+        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-tertiary hover:text-ink-900"
       >
-        <span className="truncate text-xs">
-          {handover.phase === "switching"
-            ? "Connection lost — switching…"
-            : envOverride === null
-              ? "Cloud sandbox"
-              : current || defaultTargetLabel()}
-        </span>
-        <ChevronDownIcon className="h-3 w-3 shrink-0" />
+        <MonitorIcon className="h-4 w-4" />
       </button>
       {open && (
-        <div className="absolute bottom-full right-0 z-50 mb-2 w-72 rounded-xl border border-border bg-surface p-1.5 shadow-elevated">
+        <div className="absolute bottom-full left-0 z-50 mb-2 w-72 rounded-xl border border-border bg-surface p-1.5 shadow-elevated">
           {mode === "local" && (
             <button
               type="button"

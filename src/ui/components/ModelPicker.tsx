@@ -14,6 +14,8 @@ export function ModelPicker({
   disabled = false,
   placement = "top",
   className = "",
+  triggerClassName = "chip max-w-full",
+  footer,
 }: {
   value: string | null;
   models: ModelOption[];
@@ -21,6 +23,8 @@ export function ModelPicker({
   disabled?: boolean;
   placement?: "top" | "bottom";
   className?: string;
+  triggerClassName?: string;
+  footer?: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -76,7 +80,7 @@ export function ModelPicker({
         aria-haspopup="listbox"
         aria-expanded={open}
         title={value ?? undefined}
-        className="chip max-w-full"
+        className={triggerClassName}
       >
         <span className="truncate">{modelLabel(value, models)}</span>
         <ChevronDownIcon className="h-3 w-3 shrink-0" />
@@ -129,6 +133,7 @@ export function ModelPicker({
               </button>
             ))}
           </div>
+          {footer && <div className="mt-1.5 border-t border-border pt-1.5">{footer}</div>}
         </div>
       )}
     </div>

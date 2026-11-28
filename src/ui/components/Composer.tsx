@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { folderName, shortPath } from "../lib/format";
-import { NEW_CHAT, selectCwd, selectEffectiveEnvironment, selectModel, supportedEffortsFor, targetKeyFor, useAppStore } from "../store";
+import { NEW_CHAT, resolveContextWindow, selectCwd, selectEffectiveEnvironment, selectModel, supportedEffortsFor, targetKeyFor, useAppStore } from "../store";
 import type { PermissionMode } from "../types";
 import { EnvironmentPicker } from "./EnvironmentPicker";
 import { ModelPicker } from "./ModelPicker";
-import { ArrowUpIcon, CheckIcon, ChevronDownIcon, FolderIcon, ShieldIcon, Spinner, StopIcon } from "./icons";
+import { ArrowUpIcon, CheckIcon, CloseIcon, FileIcon, FolderIcon, PlusIcon, ShieldIcon, Spinner, StopIcon } from "./icons";
 
 const MAX_HEIGHT = 240;
 // A stable reference: a selector must not return a fresh array on every call.
@@ -14,13 +14,15 @@ const NO_FOLDERS: string[] = [];
 const PERMISSION_MODES: Array<{ mode: PermissionMode; label: string; detail: string }> = [
   { mode: "standard", label: "Ask first", detail: "Asks before running commands or editing files" },
   { mode: "acceptEdits", label: "Accept edits", detail: "Edits files freely, asks before commands" },
-  { mode: "unrestricted", label: "Full access", detail: "Runs everything without asking" },
+  { mode: "unrestricted", label: "YOLO", detail: "Runs everything without asking" },
 ];
 
 const menuContent =
   "z-50 min-w-[240px] rounded-xl border border-border bg-surface p-1 shadow-elevated";
 const menuItem =
   "flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-sm text-ink-800 outline-none data-[highlighted]:bg-surface-tertiary";
+const plainControlButton =
+  "inline-flex h-7 min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-xs text-muted transition-colors hover:text-ink-900 outline-none disabled:cursor-not-allowed disabled:opacity-50";
 
 function FolderMenu({ cwd }: { cwd: string }) {
   // Hooks must run before ANY conditional return — the environment pick
@@ -183,30 +185,23 @@ function FolderMenu({ cwd }: { cwd: string }) {
       <>
         <button
           type="button"
-          className="chip"
+          className={plainControlButton}
+          aria-label="Working folder"
           title={
-            effectiveEnv === "sandbox"
-              ? "Browse the cloud sandbox filesystem (one quick turn per folder)"
-              : "Browse the remote computer's filesystem (one quick turn per folder)"
+            targetFolder
+              ? `Working folder: ${shortPath(targetFolder)}`
+              : effectiveEnv === "sandbox"
+                ? "Browse the cloud sandbox filesystem (one quick turn per folder)"
+                : "Browse the remote computer's filesystem (one quick turn per folder)"
           }
           onClick={() => setBrowsing(true)}
         >
-          <FolderIcon className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate text-xs">
-            {folderResolving && !targetFolder ? (
-              <span className="flex items-center gap-1.5 text-muted">
-                <Spinner className="h-3 w-3" />
-                Loading
-              </span>
-            ) : targetFolder ? (
-              shortPath(targetFolder)
-            ) : effectiveEnv === "sandbox" ? (
-              "Sandbox"
-            ) : (
-              "Remote"
-            )}
-          </span>
-          <ChevronDownIcon className="h-3 w-3 shrink-0" />
+          <FolderIcon className="h-4 w-4 shrink-0" />
+          {folderResolving && !targetFolder ? (
+            <Spinner className="h-3 w-3 shrink-0" />
+          ) : targetFolder ? (
+            <span className="max-w-36 truncate">{folderName(targetFolder) || shortPath(targetFolder)}</span>
+          ) : null}
         </button>
         {browsing && (
           <RemoteBrowseDialog
@@ -233,10 +228,9 @@ function FolderMenu({ cwd }: { cwd: string }) {
 
   return (
     <DropdownMenu.Root>
-      <DropdownMenu.Trigger className="chip" title={`Working folder: ${cwd}`}>
-        <FolderIcon className="h-3.5 w-3.5 shrink-0" />
-        <span className="truncate">{folderName(cwd) || "Choose folder"}</span>
-        <ChevronDownIcon className="h-3 w-3 shrink-0" />
+      <DropdownMenu.Trigger className={plainControlButton} title={`Working folder: ${cwd}`}>
+        <FolderIcon className="h-4 w-4 shrink-0" />
+        <span className="max-w-36 truncate">{folderName(cwd) || "Choose folder"}</span>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content className={menuContent} side="top" align="start" sideOffset={8}>
@@ -289,7 +283,6 @@ function MonitorBar() {
     Array<{ id: string; description: string | null; status: string | null; kind: string | null }>
   >([]);
   const [expanded, setExpanded] = useState(false);
-  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     if (!activeId) {
@@ -304,14 +297,18 @@ function MonitorBar() {
         .listMonitors({ conversationId: activeId })
         .then((all) => {
           if (cancelled) return;
-          // ACTIVE only: terminal monitors (completed/failed/expired) persist
-          // server-side forever as history — showing them turns the bar into
-          // an ever-growing archive. The bar means "watching now".
-          setMonitors(all.filter((m) => m.status === "running" || m.status === "paused"));
-          setFailed(false);
+          // ACTIVE only and ignore the no-cloud-key / unavailable marker.
+          setMonitors(
+            all.filter(
+              (m) =>
+                m.id !== "no-cloud-key" &&
+                m.status !== "unavailable" &&
+                (m.status === "running" || m.status === "paused"),
+            ),
+          );
         })
         .catch(() => {
-          if (!cancelled) setFailed(true);
+          if (!cancelled) setMonitors([]);
         });
     };
     poll();
@@ -322,7 +319,7 @@ function MonitorBar() {
     };
   }, [activeId]);
 
-  if (!activeId || (monitors.length === 0 && !failed)) return null;
+  if (!activeId || monitors.length === 0) return null;
 
   return (
     <div className="mx-2 mb-1.5 rounded-lg border border-border bg-surface-tertiary px-3 py-1.5 text-xs text-muted">
@@ -359,15 +356,9 @@ function MonitorBar() {
   );
 }
 
-function EffortMenu() {
-  // The model's catalog default effort, when published — surfaces what Auto
-  // means for THIS model (e.g. glm: Auto IS max reasoning).
+function EffortSection() {
   const defaultEffortRaw = useAppStore((state) => {
     const activeId2 = state.activeId;
-    // Model resolution order mirrors the send path: conversation override →
-    // conversation model → NEW_CHAT override → the AGENT's default model.
-    // Without the agent fallback, new chats (no model anywhere yet) showed
-    // plain "Auto" instead of "Auto (max)".
     const handle =
       (activeId2
         ? state.modelOverrides[activeId2] ??
@@ -391,51 +382,35 @@ function EffortMenu() {
     activeId ? state.effortOverrides[activeId] : state.effortOverrides[NEW_CHAT],
   );
   const setEffort = useAppStore((state) => state.setEffort);
-  const label = effort ? (EFFORT_TIERS.find((t) => t.effort === effort)?.label ?? effort) : "Auto";
+  const tiers = EFFORT_TIERS.filter((tier) => supportedEffortsFor(modelHandle, models).includes(tier.effort));
 
   return (
-    <DropdownMenu.Root>
-      <DropdownMenu.Trigger className="chip" title="How hard the model thinks before answering">
-        <span className="truncate text-xs">{label}</span>
-        <ChevronDownIcon className="h-3 w-3 shrink-0" />
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Portal>
-        <DropdownMenu.Content className={menuContent} side="top" align="start" sideOffset={8}>
-          <DropdownMenu.Label className="px-3 pb-1 pt-2 text-xs text-muted">
-            Thinking effort
-          </DropdownMenu.Label>
-          <DropdownMenu.Item
-            className={menuItem}
-            onSelect={() => setEffort(null)}
+    <div className="px-2 py-1">
+      <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-muted">
+        Thinking effort
+      </div>
+      <div className="flex flex-wrap gap-1">
+        <button
+          type="button"
+          onClick={() => setEffort(null)}
+          title={defaultEffortLabel ? `Model default (${defaultEffortLabel})` : "Model default"}
+          className={`rounded-md px-2 py-0.5 text-[11px] transition-colors ${effort === undefined ? "bg-accent text-brand-content font-medium" : "bg-surface-tertiary text-muted hover:text-ink-900"}`}
+        >
+          Auto{defaultEffortLabel ? ` (${defaultEffortLabel})` : ""}
+        </button>
+        {tiers.map((tier) => (
+          <button
+            key={tier.effort}
+            type="button"
+            onClick={() => setEffort(tier.effort)}
+            title={tier.detail}
+            className={`rounded-md px-2 py-0.5 text-[11px] transition-colors ${effort === tier.effort ? "bg-accent text-brand-content font-medium" : "bg-surface-tertiary text-muted hover:text-ink-900"}`}
           >
-            <span className="w-4 shrink-0">{effort === undefined ? <CheckIcon className="h-4 w-4 text-accent" /> : null}</span>
-            <span>
-              <span className="block">
-                Auto{defaultEffortLabel ? ` (${defaultEffortLabel})` : ""}
-              </span>
-              <span className="block text-xs text-muted">
-                {defaultEffortLabel
-                  ? `The model's default effort — ${defaultEffortLabel}`
-                  : "Model default"}
-              </span>
-            </span>
-          </DropdownMenu.Item>
-          {EFFORT_TIERS.filter((tier) => supportedEffortsFor(modelHandle, models).includes(tier.effort)).map((tier) => (
-            <DropdownMenu.Item
-              key={tier.effort}
-              className={menuItem}
-              onSelect={() => setEffort(tier.effort)}
-            >
-              <span className="w-4 shrink-0">{effort === tier.effort ? <CheckIcon className="h-4 w-4 text-accent" /> : null}</span>
-              <span>
-                <span className="block">{tier.label}</span>
-                <span className="block text-xs text-muted">{tier.detail}</span>
-              </span>
-            </DropdownMenu.Item>
-          ))}
-        </DropdownMenu.Content>
-      </DropdownMenu.Portal>
-    </DropdownMenu.Root>
+            {tier.label}
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -446,13 +421,15 @@ function PermissionMenu() {
 
   return (
     <DropdownMenu.Root>
-      <DropdownMenu.Trigger className="chip" title="What the agent may do without asking">
+      <DropdownMenu.Trigger
+        className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-1.5 text-xs transition-colors outline-none ${current === "unrestricted" ? "text-warning hover:opacity-85" : "text-muted hover:text-ink-900"}`}
+        title="What the agent may do without asking"
+      >
         <ShieldIcon className="h-3.5 w-3.5 shrink-0" />
         <span className="truncate">{label}</span>
-        <ChevronDownIcon className="h-3 w-3 shrink-0" />
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content className={menuContent} side="top" align="start" sideOffset={8}>
+        <DropdownMenu.Content className={menuContent} side="top" align="end" sideOffset={8}>
           {PERMISSION_MODES.map((item) => (
             <DropdownMenu.Item
               key={item.mode}
@@ -474,10 +451,132 @@ function PermissionMenu() {
   );
 }
 
+function formatTokens(tokens: number): string {
+  if (tokens >= 1_000_000) {
+    return `${(tokens / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  }
+  if (tokens >= 1_000) {
+    return `${(tokens / 1_000).toFixed(tokens >= 100_000 ? 0 : 1).replace(/\.0$/, "")}k`;
+  }
+  return String(tokens);
+}
+
+function ContextGauge({
+  tokens,
+  window: limit,
+  promptTokens,
+  completionTokens,
+}: {
+  tokens: number;
+  window: number | null;
+  promptTokens: number | null;
+  completionTokens: number | null;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  const hasWindow = limit !== null && limit > 0;
+  const ratio = hasWindow ? Math.min(Math.max(tokens / limit, 0), 1) : null;
+  const percent = hasWindow ? Math.round((tokens / limit) * 100) : null;
+  const r = 5.5;
+  const c = 2 * Math.PI * r;
+  const dash = ratio !== null ? c * ratio : 0;
+  const summary =
+    percent !== null && limit !== null
+      ? `${tokens.toLocaleString()} of ${limit.toLocaleString()} tokens (${percent}%)`
+      : `${tokens.toLocaleString()} tokens used`;
+  const hasReplyCounts = promptTokens !== null || completionTokens !== null;
+  const replyParts: string[] = [];
+  if (promptTokens !== null) replyParts.push(`${formatTokens(promptTokens)} read`);
+  if (completionTokens !== null) replyParts.push(`${formatTokens(completionTokens)} written`);
+
+  return (
+    <div ref={rootRef} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-1.5 text-xs text-muted tabular-nums transition-colors hover:text-ink-900 outline-none"
+        title={summary}
+      >
+        {ratio !== null && (
+          <svg viewBox="0 0 16 16" className="h-3.5 w-3.5 -rotate-90" aria-hidden="true">
+            <circle cx="8" cy="8" r={r} fill="none" stroke="currentColor" strokeWidth="2" opacity="0.22" />
+            {dash > 0 && (
+              <circle
+                cx="8"
+                cy="8"
+                r={r}
+                fill="none"
+                stroke="var(--color-accent)"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeDasharray={`${dash} ${c}`}
+              />
+            )}
+          </svg>
+        )}
+        <span>{percent !== null ? `${percent}%` : formatTokens(tokens)}</span>
+      </button>
+      {open && (
+        <div
+          role="dialog"
+          aria-label="Context usage"
+          className="absolute bottom-full right-0 z-50 mb-2 w-72 rounded-xl border border-border bg-surface-secondary p-3.5 shadow-elevated"
+        >
+          <div className="text-sm font-semibold text-ink-900">Context</div>
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-surface-tertiary">
+            <div
+              className="h-full rounded-full bg-accent transition-[width]"
+              style={{ width: `${ratio !== null ? Math.round(ratio * 100) : 0}%` }}
+            />
+          </div>
+          <div className="mt-2 text-xs text-ink-800 tabular-nums">{summary}</div>
+          {hasReplyCounts && (
+            <div className="mt-1 text-xs text-muted tabular-nums">
+              Last reply: {replyParts.join(", ")}
+            </div>
+          )}
+          <p className="mt-2.5 text-xs leading-relaxed text-muted">
+            When it fills up, older messages are summarised to make room.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function Composer({ disabled }: { disabled: boolean }) {
   const pickImages = useAppStore((state) => state.pickImages);
+  const pasteImages = useAppStore((state) => state.pasteImages);
+  const removeAttachment = useAppStore((state) => state.removeAttachment);
+  const removeFile = useAppStore((state) => state.removeFile);
   const stagedAttachments = useAppStore((state) => state.stagedAttachments);
+  const stagedFiles = useAppStore((state) => state.stagedFiles);
   const activeId = useAppStore((state) => state.activeId);
+  const activeAgent = useAppStore(
+    (state) => state.agents.find((agent) => agent.id === state.agentId) ?? null,
+  );
+  const agentName = activeAgent?.name ?? null;
+  const usage = useAppStore((state) => (activeId ? state.conversationUsage[activeId] ?? null : null));
+  const contextTokens = usage?.contextTokens ?? null;
   const key = activeId ?? NEW_CHAT;
   const draft = useAppStore((state) => state.drafts[key] ?? "");
   const running = useAppStore((state) =>
@@ -486,6 +585,8 @@ export function Composer({ disabled }: { disabled: boolean }) {
   const cwd = useAppStore((state) => selectCwd(state, key));
   const model = useAppStore((state) => selectModel(state, key));
   const models = useAppStore((state) => state.models);
+  const modelWindow = models.find((item) => item.handle === model)?.contextWindow ?? null;
+  const contextWindow = resolveContextWindow(activeAgent?.contextWindow, modelWindow);
   const setDraft = useAppStore((state) => state.setDraft);
   const setModel = useAppStore((state) => state.setModel);
   const send = useAppStore((state) => state.send);
@@ -508,32 +609,93 @@ export function Composer({ disabled }: { disabled: boolean }) {
   // live session (server-side queue) — the composer must not block them.
   // First-message chats stay single-flight (pendingFirstMessage gate in send).
   const isExistingChat = activeId !== null;
-  const canSend = !disabled && draft.trim().length > 0 && (isExistingChat || !running);
+  const canSend =
+    !disabled &&
+    (draft.trim().length > 0 || stagedAttachments.length > 0 || stagedFiles.length > 0) &&
+    (isExistingChat || !running);
 
   return (
     <div className="mx-auto w-full max-w-3xl px-6 pb-5">
       <div className="rounded-2xl border border-border bg-surface shadow-card transition-colors focus-within:border-border-hover">
-        {stagedAttachments.length > 0 && (
-          <div className="mb-2 flex flex-wrap gap-2">
+        {(stagedAttachments.length > 0 || stagedFiles.length > 0) && (
+          <div className="flex flex-wrap gap-2 px-3 pt-3">
             {stagedAttachments.map((attachment) => (
               <span
                 key={attachment.id}
-                className="flex items-center gap-1 rounded-lg border border-border bg-surface-tertiary px-2 py-1 text-xs"
+                className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface-tertiary px-2 py-1 text-xs text-ink-800"
               >
-                <span className="truncate max-w-32">{attachment.name}</span>
-                <span className="text-muted">{attachment.width}×{attachment.height}</span>
+                <img
+                  src={`data:${attachment.mediaType};base64,${attachment.data}`}
+                  alt={attachment.name}
+                  className="h-5 w-5 shrink-0 rounded object-cover"
+                />
+                <span className="max-w-32 truncate">{attachment.name}</span>
+                <span className="text-[11px] text-muted">{attachment.width}×{attachment.height}</span>
+                <button
+                  type="button"
+                  onClick={() => removeAttachment(attachment.id)}
+                  aria-label={`Remove ${attachment.name}`}
+                  title="Remove"
+                  className="ml-0.5 rounded p-0.5 text-muted transition-colors hover:text-ink-900"
+                >
+                  <CloseIcon className="h-3 w-3" />
+                </button>
+              </span>
+            ))}
+            {stagedFiles.map((file) => (
+              <span
+                key={file.id}
+                title={file.path}
+                className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface-tertiary px-2 py-1 text-xs text-ink-800"
+              >
+                <FileIcon className="h-3.5 w-3.5 shrink-0 text-muted" />
+                <span className="max-w-40 truncate">{file.name}</span>
+                <button
+                  type="button"
+                  onClick={() => removeFile(file.id)}
+                  aria-label={`Remove ${file.name}`}
+                  title="Remove"
+                  className="ml-0.5 rounded p-0.5 text-muted transition-colors hover:text-ink-900"
+                >
+                  <CloseIcon className="h-3 w-3" />
+                </button>
               </span>
             ))}
           </div>
         )}
         <MonitorBar />
-                <textarea
+        <textarea
           ref={inputRef}
           rows={1}
           value={draft}
           disabled={disabled}
-          placeholder={disabled ? "Connect to Letta to start" : "Ask your agent to do something"}
+          placeholder={
+            disabled
+              ? "Connect to Letta to start"
+              : agentName
+                ? `Message ${agentName}...`
+                : "Message agent..."
+          }
           onChange={(event) => setDraft(event.target.value)}
+          onPaste={(event) => {
+            const clipboard = event.clipboardData;
+            if (!clipboard) return;
+            const imageFiles: File[] = [];
+            for (const item of Array.from(clipboard.items)) {
+              if (item.kind === "file" && item.type.startsWith("image/")) {
+                const file = item.getAsFile();
+                if (file) imageFiles.push(file);
+              }
+            }
+            if (imageFiles.length === 0) {
+              for (const file of Array.from(clipboard.files)) {
+                if (file.type.startsWith("image/")) imageFiles.push(file);
+              }
+            }
+            if (imageFiles.length === 0) return;
+            event.preventDefault();
+            void pasteImages(imageFiles);
+          }}
           onKeyDown={(event) => {
             // Enter sends; Shift+Enter and IME composition insert a newline.
             if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
@@ -542,44 +704,61 @@ export function Composer({ disabled }: { disabled: boolean }) {
           }}
           className="block w-full resize-none bg-transparent px-4 pt-3.5 text-[15px] leading-relaxed text-ink-900 placeholder:text-muted focus:outline-none disabled:cursor-not-allowed"
         />
-        <div className="flex items-center gap-1.5 px-2.5 pb-2.5 pt-1.5">
+        <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1.5">
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
-            <FolderMenu cwd={cwd} />
-            <EnvironmentPicker />
-            <ModelPicker value={model} models={models} onChange={setModel} className="min-w-0" />
-            <EffortMenu />
-            <PermissionMenu />
             <button
               type="button"
-              className="chip"
-              title="Attach images"
+              aria-label="Attach images or files"
+              title="Attach images or files"
               onClick={() => void pickImages()}
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-tertiary hover:text-ink-900"
             >
-              <span className="text-xs">📎</span>
+              <PlusIcon className="h-4 w-4" />
             </button>
+            <EnvironmentPicker />
+            <FolderMenu cwd={cwd} />
+            <ModelPicker
+              value={model}
+              models={models}
+              onChange={setModel}
+              className="min-w-0"
+              triggerClassName={plainControlButton}
+              footer={<EffortSection />}
+            />
           </div>
-          {running && activeId ? (
-            <button
-              type="button"
-              onClick={stop}
-              aria-label="Stop"
-              title="Stop"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ink-900 text-surface hover:opacity-80 transition-opacity"
-            >
-              <StopIcon className="h-4 w-4" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void send(draft)}
-              disabled={!canSend}
-              aria-label="Send"
-              title="Send (Enter)"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent text-brand-content transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-30"
-            >
-              <ArrowUpIcon className="h-4 w-4" />
-            </button>
-          )}
+          <div className="flex shrink-0 items-center gap-2.5">
+            <PermissionMenu />
+            {contextTokens !== null && (
+              <ContextGauge
+                tokens={contextTokens}
+                window={contextWindow}
+                promptTokens={usage?.promptTokens ?? null}
+                completionTokens={usage?.completionTokens ?? null}
+              />
+            )}
+            {running && activeId ? (
+              <button
+                type="button"
+                onClick={stop}
+                aria-label="Stop"
+                title="Stop"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ink-900 text-surface transition-opacity hover:opacity-80"
+              >
+                <StopIcon className="h-4 w-4" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void send(draft)}
+                disabled={!canSend}
+                aria-label="Send"
+                title="Send (Enter)"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent text-brand-content transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-30"
+              >
+                <ArrowUpIcon className="h-4 w-4" />
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>

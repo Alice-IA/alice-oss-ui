@@ -1,17 +1,18 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type Settings = typeof import("../../src/electron/libs/settings");
 
+let appData: string;
 let userData: string;
 let encryptionAvailable: boolean;
 let settings: Settings;
 
 // A stand-in for the OS keychain: reversible, and clearly not the plain text.
 vi.mock("electron", () => ({
-  app: { getPath: () => userData },
+  app: { getPath: (name: string) => (name === "appData" ? appData : userData) },
   safeStorage: {
     isEncryptionAvailable: () => encryptionAvailable,
     encryptString: (value: string) => Buffer.from(value.split("").reverse().join("")),
@@ -28,7 +29,8 @@ async function restart() {
 }
 
 beforeEach(async () => {
-  userData = mkdtempSync(join(tmpdir(), "oss-ui-settings-"));
+  appData = mkdtempSync(join(tmpdir(), "oss-ui-appdata-"));
+  userData = join(appData, "Alice Desktop");
   encryptionAvailable = true;
   for (const name of [
     "LETTA_BACKEND",
@@ -45,7 +47,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
-  rmSync(userData, { recursive: true, force: true });
+  rmSync(appData, { recursive: true, force: true });
 });
 
 describe("backend selection", () => {
@@ -199,5 +201,38 @@ describe("saved connections", () => {
     settings.saveCurrentConnection("Secrets");
     const raw = savedFile();
     expect(raw).not.toContain("sk-plainsecret");
+  });
+});
+
+describe("legacy settings migration", () => {
+  it("copies Lettasphere Desktop settings.json when Alice Desktop settings.json is missing", async () => {
+    const legacyDir = join(appData, "Lettasphere Desktop");
+    mkdirSync(legacyDir, { recursive: true });
+    writeFileSync(
+      join(legacyDir, "settings.json"),
+      JSON.stringify({ backend: "remote", serverUrl: "ws://192.168.68.71:4500" }),
+    );
+    writeFileSync(join(legacyDir, "extra.txt"), "ignore-me");
+    mkdirSync(userData, { recursive: true });
+    writeFileSync(join(userData, "alice-desktop.json"), JSON.stringify({ backend: "local" }));
+
+    await restart();
+    expect(settings.getConnectionConfig()).toMatchObject({
+      backend: "remote",
+      serverUrl: "ws://192.168.68.71:4500",
+    });
+    expect(existsSync(join(userData, "settings.json"))).toBe(true);
+    expect(existsSync(join(userData, "extra.txt"))).toBe(false);
+  });
+
+  it("does not overwrite an existing settings.json", async () => {
+    const legacyDir = join(appData, "Lettasphere Desktop");
+    mkdirSync(legacyDir, { recursive: true });
+    writeFileSync(join(legacyDir, "settings.json"), JSON.stringify({ backend: "remote", serverUrl: "ws://old:4500" }));
+    mkdirSync(userData, { recursive: true });
+    writeFileSync(join(userData, "settings.json"), JSON.stringify({ backend: "cloud" }));
+
+    await restart();
+    expect(settings.getConnectionConfig().backend).toBe("cloud");
   });
 });

@@ -149,3 +149,47 @@ export function describeError(error: unknown): string {
   visit(raw, 0);
   return best || "Something went wrong.";
 }
+
+export type TurnUsage = {
+  contextTokens: number | null;
+  promptTokens: number | null;
+  completionTokens: number | null;
+};
+
+function parseTokenCount(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+function usageFromRecord(source: Record<string, unknown>): TurnUsage | undefined {
+  if (
+    !("context_tokens" in source) &&
+    !("prompt_tokens" in source) &&
+    !("completion_tokens" in source)
+  ) {
+    return undefined;
+  }
+  return {
+    contextTokens: parseTokenCount(source.context_tokens),
+    promptTokens: parseTokenCount(source.prompt_tokens),
+    completionTokens: parseTokenCount(source.completion_tokens),
+  };
+}
+
+/**
+ * Extract token usage from an SDK stream message: either a `result` carrying
+ * `usage` or a `stream_event` wrapping `usage_statistics`.
+ */
+export function extractUsageStats(message: unknown): TurnUsage | undefined {
+  const record = asRecord(message);
+  if (!record) return undefined;
+  if (record.type === "result") {
+    const usage = asRecord(record.usage);
+    return usage ? usageFromRecord(usage) : undefined;
+  }
+  if (record.type === "stream_event") {
+    const event = asRecord(record.event);
+    if (event?.message_type !== "usage_statistics") return undefined;
+    return usageFromRecord(event);
+  }
+  return undefined;
+}

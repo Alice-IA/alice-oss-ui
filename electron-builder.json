@@ -1,6 +1,6 @@
 {
-    "appId": "com.letta.oss-ui",
-    "productName": "Lettasphere Desktop",
+    "appId": "dev.argusai.alice",
+    "productName": "Alice Desktop",
     "files": [
         "dist-electron",
         "dist-react",

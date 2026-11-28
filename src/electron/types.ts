@@ -73,6 +73,8 @@ export type AgentSummary = {
   name: string;
   description: string | null;
   model: string | null;
+  /** Agent model_settings.context_window_limit when reported, or null if unknown. */
+  contextWindow?: number | null;
 };
 
 export type AgentDetails = AgentSummary & {
@@ -97,6 +99,8 @@ export type ModelOption = {
   efforts: string[] | null;
   defaultEffort: string | null;
   reasoningMandatory: boolean | null;
+  /** Model context window size in tokens from updateArgs.context_window, or null if unknown. */
+  contextWindow?: number | null;
 };
 
 export type ProviderField = {
@@ -229,7 +233,16 @@ export type AppEvent =
   | { type: "turn.rows"; conversationId: string; rows: ChatRow[] }
   | { type: "turn.rows.removed"; conversationId: string; keys: string[] }
   | { type: "turn.activity"; conversationId: string; activity: string | null }
-  | { type: "turn.finished"; conversationId: string; error?: string }
+  | {
+      type: "turn.finished";
+      conversationId: string;
+      error?: string;
+      usage?: {
+        contextTokens: number | null;
+        promptTokens?: number | null;
+        completionTokens?: number | null;
+      };
+    }
   | { type: "approval.requested"; conversationId: string; agentId?: string; request: ApprovalRequest }
   | { type: "approval.resolved"; conversationId: string; requestId: string }
   | { type: "conversation.updated"; conversation: ConversationSummary }
@@ -269,8 +282,12 @@ export type AppRequests = {
   resumeSchedule(input: { taskId: string }): Promise<void>;
   deleteSchedule(input: { taskId: string }): Promise<void>;
   triggerSchedule(input: { taskId: string }): Promise<void>;
-  selectImages(): Promise<{
+  selectImages(input?: {
+    pastedImages?: import("./libs/attachments.js").PastedImageInput[];
+    existingCount?: number;
+  }): Promise<{
     attachments: import("./libs/attachments.js").AttachmentView[];
+    files?: import("./libs/attachments.js").FileAttachment[];
     skipped: string[];
   }>;
   getPinnedConversations(): string[];

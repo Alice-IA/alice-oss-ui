@@ -106,8 +106,23 @@ describe("listModels", () => {
 
   it("lists only the models the user can run", async () => {
     request.mockResolvedValue({ entries, available_handles: ["p/b"] });
-    expect(await providers.listModels()).toEqual([{ id: "b", handle: "p/b", label: "p/b", efforts: null, defaultEffort: null, reasoningMandatory: null }]);
+    expect(await providers.listModels()).toEqual([{ id: "b", handle: "p/b", label: "p/b", efforts: null, defaultEffort: null, reasoningMandatory: null, contextWindow: null }]);
     expect(request).toHaveBeenCalledWith("list_models", { force: false });
+  });
+
+  it("maps updateArgs.context_window defensively to contextWindow", async () => {
+    request.mockResolvedValue({
+      entries: [
+        { id: "with-win", handle: "p/with-win", label: "With Window", updateArgs: { context_window: 1_048_576 } },
+        { id: "without-win", handle: "p/without-win", label: "Without Window" },
+        { id: "bad-win", handle: "p/bad-win", label: "Bad Window", updateArgs: { context_window: 0 } },
+      ],
+      available_handles: null,
+    });
+    const models = await providers.listModels();
+    expect(models.find((m) => m.id === "with-win")?.contextWindow).toBe(1_048_576);
+    expect(models.find((m) => m.id === "without-win")?.contextWindow).toBeNull();
+    expect(models.find((m) => m.id === "bad-win")?.contextWindow).toBeNull();
   });
 
   it("lists everything when availability is unknown, and can bypass the cache", async () => {

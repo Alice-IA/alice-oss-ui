@@ -49,9 +49,15 @@ type ModelsReply = {
       default_effort?: string | null;
       mandatory?: boolean | null;
     } | null;
+    updateArgs?: Record<string, unknown> | null;
   }>;
   available_handles?: string[] | null;
 };
+
+function parseContextWindow(updateArgs?: Record<string, unknown> | null): number | null {
+  const raw = updateArgs?.context_window;
+  return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : null;
+}
 
 function toField(field: WireField): ProviderField {
   return {
@@ -142,6 +148,7 @@ export async function listModels(refresh = false): Promise<ModelOption[]> {
       efforts: entry.reasoning_capabilities?.supported_efforts ?? null,
       defaultEffort: entry.reasoning_capabilities?.default_effort ?? null,
       reasoningMandatory: entry.reasoning_capabilities?.mandatory ?? null,
+      contextWindow: parseContextWindow(entry.updateArgs),
     }));
   return await configuredFirst(models);
 }

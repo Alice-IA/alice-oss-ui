@@ -19,6 +19,7 @@ import type {
   ChatRow,
   ConnectionState,
   ConversationSummary,
+  ExecutionMode,
   HistoryResult,
   SendMessageInput,
 } from "../types.js";
@@ -36,7 +37,7 @@ import {
   rememberCwd,
   setAgentId,
 } from "./settings.js";
-import { describeError, mergeHistory, projectHistory, toChatRow } from "./transcript.js";
+import { describeError, extractUsageStats, mergeHistory, projectHistory, toChatRow, type TurnUsage } from "./transcript.js";
 import { wireContent, type AttachmentView } from "./attachments.js";
 
 /**
@@ -129,6 +130,64 @@ function cloudClientForAdoption(): LettaAgentClient {
   });
 }
 
+export type ConnectionTarget =
+  | { kind: "remote"; serverUrl: string; serverToken: string; detail: string }
+  | { kind: "cloud-only"; apiKey: string; apiBaseUrl: string; detail: string }
+  | { kind: "remote-env"; apiKey: string; apiBaseUrl: string; detail: string }
+  | { kind: "app-server"; harnessBackend: "api" | "local"; apiKey: string; apiBaseUrl: string; detail: string };
+
+/**
+ * Resolve which client and server target `connect()` should open.
+ * Explicit `backend === "remote"` always wins over `executionMode`; local
+ * app-server spawning only happens when `backend` is `"local"` or `"cloud"`
+ * with `executionMode === "local"`.
+ */
+export function selectConnectionTarget(
+  config: ConnectionConfig,
+  mode: ExecutionMode,
+): ConnectionTarget {
+  if (config.backend === "remote") {
+    return {
+      kind: "remote",
+      serverUrl: config.serverUrl,
+      serverToken: config.serverToken,
+      detail: config.serverUrl,
+    };
+  }
+  switch (mode) {
+    case "cloud-only":
+      return {
+        kind: "cloud-only",
+        apiKey: config.apiKey,
+        apiBaseUrl: config.apiBaseUrl,
+        detail:
+          config.backend === "local"
+            ? "Letta Cloud (cloud-only fallback)"
+            : "Letta Cloud (cloud-only)",
+      };
+    case "remote-env":
+      return {
+        kind: "remote-env",
+        apiKey: config.apiKey,
+        apiBaseUrl: config.apiBaseUrl,
+        detail:
+          config.backend === "local"
+            ? "Letta Cloud (remote-env fallback)"
+            : "Letta Cloud (via this machine's remote registration)",
+      };
+    case "local": {
+      const harnessBackend = config.backend === "cloud" ? "api" : "local";
+      return {
+        kind: "app-server",
+        harnessBackend,
+        apiKey: config.apiKey,
+        apiBaseUrl: config.apiBaseUrl,
+        detail: harnessBackend === "api" ? "Letta Cloud" : "This computer",
+      };
+    }
+  }
+}
+
 async function connect(): Promise<LettaAgentClient> {
   const config = getConnectionConfig();
   setConnection({ status: "connecting", backend: config.backend });
@@ -136,60 +195,53 @@ async function connect(): Promise<LettaAgentClient> {
   let next: LettaAgentClient | null = null;
   let owned: AppServerHandle | null = null;
   const mode = load().executionMode ?? "local";
+  const target = selectConnectionTarget(config, mode);
   try {
-    let detail: string;
-    // Execution mode 3 — cloud-only: direct cloud client. Sessions run in
-    // the SDK-managed sandbox or on a registered computer (per-conversation
-    // pick); no local process, no local file access.
-    if (mode === "cloud-only") {
-      next = new LettaAgentClient({
-        backend: "cloud",
-        ...(config.apiKey ? { apiKey: config.apiKey } : {}),
-        ...(config.apiBaseUrl ? { apiBaseUrl: config.apiBaseUrl } : {}),
-      });
-      detail = "Letta Cloud (cloud-only)";
-    }
-    // Execution mode 2 — remote-env: register this machine as a remote
-    // environment (letta server, remote mode), then connect as a cloud
-    // client; execution lands on this box's own registration.
-    if (!next && mode === "remote-env") {
-      // Adopt an existing online registration on this machine when present
-      // (never kills it); otherwise spawn ours. Watch/replace runs inside.
-      void adoptOrSpawn(cloudClientForAdoption(), {
-        ...(config.apiKey ? { LETTA_API_KEY: config.apiKey } : {}),
-        ...(config.apiBaseUrl ? { LETTA_BASE_URL: config.apiBaseUrl } : {}),
-      });
-      next = new LettaAgentClient({
-        backend: "cloud",
-        ...(config.apiKey ? { apiKey: config.apiKey } : {}),
-        ...(config.apiBaseUrl ? { apiBaseUrl: config.apiBaseUrl } : {}),
-      });
-      detail = "Letta Cloud (via this machine's remote registration)";
-    }
-    if (config.backend === "remote" && !next) {
-      if (!config.serverUrl) throw new Error("Add your Letta server URL in Settings.");
-      next = new LettaAgentClient({
-        backend: "remote",
-        url: config.serverUrl,
-        ...(config.serverToken ? { authToken: config.serverToken } : {}),
-      });
-      detail = config.serverUrl;
-    } else {
-      const cloud = config.backend === "cloud";
-      owned = await startAppServer({
-        harnessBackend: cloud ? "api" : "local",
-        env: cloud
-          ? {
-              ...(config.apiKey ? { LETTA_API_KEY: config.apiKey } : {}),
-              ...(config.apiBaseUrl ? { LETTA_BASE_URL: config.apiBaseUrl } : {}),
-            }
-          : {},
-      });
-      next = new LettaAgentClient({
-        backend: "local",
-        appServer: { url: owned.url, harnessBackend: cloud ? "api" : "local" },
-      });
-      detail = cloud ? "Letta Cloud" : "This computer";
+    switch (target.kind) {
+      case "remote":
+        if (!target.serverUrl) throw new Error("Add your Letta server URL in Settings.");
+        next = new LettaAgentClient({
+          backend: "remote",
+          url: target.serverUrl,
+          ...(target.serverToken ? { authToken: target.serverToken } : {}),
+        });
+        break;
+      case "cloud-only":
+        next = new LettaAgentClient({
+          backend: "cloud",
+          ...(target.apiKey ? { apiKey: target.apiKey } : {}),
+          ...(target.apiBaseUrl ? { apiBaseUrl: target.apiBaseUrl } : {}),
+        });
+        break;
+      case "remote-env":
+        // Adopt an existing online registration on this machine when present
+        // (never kills it); otherwise spawn ours. Watch/replace runs inside.
+        void adoptOrSpawn(cloudClientForAdoption(), {
+          ...(target.apiKey ? { LETTA_API_KEY: target.apiKey } : {}),
+          ...(target.apiBaseUrl ? { LETTA_BASE_URL: target.apiBaseUrl } : {}),
+        });
+        next = new LettaAgentClient({
+          backend: "cloud",
+          ...(target.apiKey ? { apiKey: target.apiKey } : {}),
+          ...(target.apiBaseUrl ? { apiBaseUrl: target.apiBaseUrl } : {}),
+        });
+        break;
+      case "app-server":
+        owned = await startAppServer({
+          harnessBackend: target.harnessBackend,
+          env:
+            target.harnessBackend === "api"
+              ? {
+                  ...(target.apiKey ? { LETTA_API_KEY: target.apiKey } : {}),
+                  ...(target.apiBaseUrl ? { LETTA_BASE_URL: target.apiBaseUrl } : {}),
+                }
+              : {},
+        });
+        next = new LettaAgentClient({
+          backend: "local",
+          appServer: { url: owned.url, harnessBackend: target.harnessBackend },
+        });
+        break;
     }
 
     // A cheap request that proves the server is reachable and authenticated.
@@ -198,10 +250,12 @@ async function connect(): Promise<LettaAgentClient> {
     setControlTarget(
       owned
         ? { url: owned.url }
-        : {
-            url: config.serverUrl,
-            ...(config.serverToken ? { authToken: config.serverToken } : {}),
-          },
+        : target.kind === "remote"
+          ? {
+              url: target.serverUrl,
+              ...(target.serverToken ? { authToken: target.serverToken } : {}),
+            }
+          : null,
     );
     const providers = (await serverBackend()) === "local";
 
@@ -213,7 +267,7 @@ async function connect(): Promise<LettaAgentClient> {
     });
     client = next;
     server = owned;
-    setConnection({ status: "ready", backend: config.backend, detail, providers });
+    setConnection({ status: "ready", backend: config.backend, detail: target.detail, providers });
     return next;
   } catch (error) {
     setControlTarget(null);
@@ -293,12 +347,19 @@ export async function reconnect(): Promise<ConnectionState> {
 
 // --- Agents and models ------------------------------------------------------
 
+function parseContextWindowLimit(agent: LettaAgent): number | null {
+  const settings = agent.model_settings as { context_window_limit?: unknown } | null | undefined;
+  const raw = settings?.context_window_limit;
+  return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : null;
+}
+
 function toAgentSummary(agent: LettaAgent): AgentSummary {
   return {
     id: agent.id,
     name: agent.name || "Untitled agent",
     description: agent.description ?? null,
     model: agent.model ?? agent.llm_config?.handle ?? null,
+    contextWindow: parseContextWindowLimit(agent),
   };
 }
 
@@ -606,7 +667,7 @@ function settleApprovals(turn: Turn, message: string): void {
   turn.approvals.clear();
 }
 
-function finishTurn(turn: Turn, error?: string): void {
+function finishTurn(turn: Turn, error?: string, usage?: TurnUsage): void {
   if (turn.finished) return;
   turn.finished = true;
   flushRows(turn);
@@ -623,6 +684,7 @@ function finishTurn(turn: Turn, error?: string): void {
     type: "turn.finished",
     conversationId: turn.conversationId,
     ...(error && !turn.stopped ? { error } : {}),
+    ...(usage ? { usage } : {}),
   });
 
   const conversation = conversations.get(turn.conversationId);
@@ -640,6 +702,7 @@ async function runTurn(
   attachments: AttachmentView[] = [],
 ): Promise<void> {
   let failure: string | undefined;
+  let usage: TurnUsage | undefined;
   try {
     // A conversation left waiting on an approval (for example, the app quit
     // mid-turn) stays wedged until the runtime re-drives it through canUseTool.
@@ -653,6 +716,7 @@ async function runTurn(
           failure = describeError(message.errorDetail ?? message.message);
           break;
         case "result":
+          usage = extractUsageStats(message) ?? usage;
           failure = message.success
             ? undefined
             : (failure ??
@@ -662,6 +726,7 @@ async function runTurn(
           // A retried turn re-streams from the top, so the rows written by the
           // abandoned attempt are dropped rather than accumulated onto.
           failure = undefined;
+          usage = undefined;
           const keys = [...turn.sent.keys()];
           turn.accumulator.reset();
           turn.sent.clear();
@@ -675,6 +740,7 @@ async function runTurn(
           if (message.status in ACTIVITY) setActivity(turn, ACTIVITY[message.status]);
           break;
         default:
+          usage = extractUsageStats(message) ?? usage;
           turn.accumulator.apply(message);
           scheduleFlush(turn);
       }
@@ -682,7 +748,7 @@ async function runTurn(
   } catch (error) {
     failure = describeError(error);
   } finally {
-    finishTurn(turn, failure);
+    finishTurn(turn, failure, usage);
   }
 }
 

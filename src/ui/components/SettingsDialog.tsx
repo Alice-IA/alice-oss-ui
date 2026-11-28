@@ -178,7 +178,7 @@ function SettingsForm({ settings, onClose }: { settings: AppSettings; onClose: (
             <input
               value={envName}
               onChange={(event) => setEnvName(event.target.value)}
-              placeholder="defaults to lettasphere-desktop@<hostname>"
+              placeholder="defaults to alice-desktop@<hostname>"
               className="field font-mono"
             />
             <span className="self-center text-xs text-muted">applied when you Save</span>
@@ -211,6 +211,34 @@ function SettingsForm({ settings, onClose }: { settings: AppSettings; onClose: (
           </label>
         ))}
       </fieldset>
+
+      {backend === "remote" && mode === "cloud-only" && (
+        <div
+          role="alert"
+          className="rounded-xl border border-warning/30 bg-warning-light px-3.5 py-2.5 text-xs text-warning"
+        >
+          "Neither — connect only" requires Letta Cloud credentials and only applies to Letta Cloud.
+          With "Self-hosted server" selected, the app will connect directly to your self-hosted server URL.
+        </div>
+      )}
+      {backend === "remote" && mode === "remote-env" && (
+        <div
+          role="alert"
+          className="rounded-xl border border-warning/30 bg-warning-light px-3.5 py-2.5 text-xs text-warning"
+        >
+          "App starts a Letta remote" only applies to Letta Cloud. With "Self-hosted server" selected,
+          the app will connect directly to your self-hosted server URL.
+        </div>
+      )}
+      {backend === "local" && (mode === "cloud-only" || mode === "remote-env") && (
+        <div
+          role="alert"
+          className="rounded-xl border border-warning/30 bg-warning-light px-3.5 py-2.5 text-xs text-warning"
+        >
+          This execution mode requires Letta Cloud credentials and routes sessions through Letta Cloud
+          instead of storing agents locally on this computer.
+        </div>
+      )}
 
       {savedConnections.length > 0 && (
         <fieldset className="grid gap-2">

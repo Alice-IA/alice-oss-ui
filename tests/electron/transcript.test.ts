@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { LettaConversationMessage } from "@letta-ai/letta-agent-sdk";
 import {
   describeError,
+  extractUsageStats,
   mergeHistory,
   projectHistory,
   rowIdentity,
@@ -138,5 +139,48 @@ describe("mergeHistory", () => {
 
   it("identifies rows the same way the UI does", () => {
     for (const row of [user, live]) expect(rowIdentity(row)).toBe(uiRowIdentity(row));
+  });
+});
+
+describe("extractUsageStats", () => {
+  it("extracts context_tokens, prompt_tokens, and completion_tokens from usage_statistics stream events", () => {
+    expect(
+      extractUsageStats({
+        type: "stream_event",
+        uuid: "u1",
+        event: {
+          message_type: "usage_statistics",
+          context_tokens: 12_400,
+          prompt_tokens: 9000,
+          completion_tokens: 3400,
+        },
+      }),
+    ).toEqual({ contextTokens: 12_400, promptTokens: 9000, completionTokens: 3400 });
+  });
+
+  it("extracts all three usage fields from result messages carrying usage", () => {
+    expect(
+      extractUsageStats({
+        type: "result",
+        success: true,
+        usage: { context_tokens: 4200, prompt_tokens: 3100, completion_tokens: 615 },
+      }),
+    ).toEqual({ contextTokens: 4200, promptTokens: 3100, completionTokens: 615 });
+  });
+
+  it("rejects negative or non-finite values and ignores non-usage messages", () => {
+    expect(
+      extractUsageStats({
+        type: "stream_event",
+        uuid: "u2",
+        event: {
+          message_type: "usage_statistics",
+          context_tokens: null,
+          prompt_tokens: -5,
+          completion_tokens: Number.NaN,
+        },
+      }),
+    ).toEqual({ contextTokens: null, promptTokens: null, completionTokens: null });
+    expect(extractUsageStats({ type: "assistant", content: "hi" })).toBeUndefined();
   });
 });

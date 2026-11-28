@@ -41,7 +41,7 @@ import {
 import { getAllConversationEnvs, getConversationEnv, listComputers, setConversationEnv } from "./libs/env.js";
 import { agentRailStatus } from "./libs/agent-status.js";
 import { listMonitors } from "./libs/monitors.js";
-import { intakeFiles } from "./libs/attachments.js";
+import { intakeFiles, intakeImageBuffers } from "./libs/attachments.js";
 import { deleteSchedule, listSchedules, pauseSchedule, resumeSchedule, schedulesByConversation, triggerSchedule } from "./libs/schedules.js";
 import {
   clearBrowseCache,
@@ -264,14 +264,32 @@ const handlers: Handlers = {
   resumeSchedule: (input) => resumeSchedule(input.taskId),
   deleteSchedule: (input) => deleteSchedule(input.taskId),
   triggerSchedule: (input) => triggerSchedule(input.taskId),
-  selectImages: async () => {
+  selectImages: async (input) => {
+    if (input?.pastedImages) {
+      return intakeImageBuffers(input.pastedImages, input.existingCount ?? 0);
+    }
+    const documentExtensions = [
+      "pdf", "txt", "md", "csv", "json", "ts", "tsx", "js", "jsx", "py",
+      "mjs", "cjs", "mts", "cts", "yaml", "yml", "toml", "xml", "html", "htm",
+      "css", "scss", "less", "sql", "sh", "bash", "zsh", "ps1", "bat", "cmd",
+      "rs", "go", "java", "kt", "swift", "c", "cpp", "cc", "h", "hpp", "cs",
+      "rb", "php", "r", "lua", "pl", "ex", "exs", "vue", "svelte", "astro",
+      "mdx", "rst", "tex", "org", "ini", "cfg", "conf", "env", "log", "tsv",
+      "jsonl", "ndjson", "graphql", "gql", "proto",
+    ];
+    const imageExtensions = ["png", "jpg", "jpeg", "webp", "gif"];
     const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
     const result = await dialog.showOpenDialog(window, {
       properties: ["openFile", "multiSelections"],
-      filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "gif"] }],
+      filters: [
+        { name: "Supported Files", extensions: [...imageExtensions, ...documentExtensions] },
+        { name: "Images", extensions: imageExtensions },
+        { name: "Documents & Text", extensions: documentExtensions },
+        { name: "All Files", extensions: ["*"] },
+      ],
     });
-    if (result.canceled) return { attachments: [], skipped: [] };
-    return intakeFiles(result.filePaths);
+    if (result.canceled) return { attachments: [], files: [], skipped: [] };
+    return intakeFiles(result.filePaths, input?.existingCount ?? 0);
   },
   selectDirectory: async () => {
     const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
