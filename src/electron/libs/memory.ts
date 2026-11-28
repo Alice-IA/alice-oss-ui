@@ -72,9 +72,17 @@ function describeMemoryError(error: unknown): Error {
   return new Error(`Letta's memory rules blocked this change. ${problems}`);
 }
 
-async function readCurrent(agentId: string, path: string): Promise<string | null> {
+async function readCurrent(
+  agentId: string,
+  path: string,
+  encoding?: "utf8" | "base64",
+): Promise<string | null> {
   try {
-    const reply = await request<MemoryFileReply>("read_memory_file", { agent_id: agentId, path });
+    const reply = await request<MemoryFileReply>("read_memory_file", {
+      agent_id: agentId,
+      path,
+      ...(encoding === "base64" ? { encoding: "base64" } : {}),
+    });
     return reply.content;
   } catch {
     return null;
@@ -90,14 +98,21 @@ export async function readMemoryFile(agentId: string, path: string): Promise<str
   return reply.content ?? "";
 }
 
-export async function writeMemoryFile(agentId: string, rawPath: string, content: string): Promise<void> {
+export async function writeMemoryFile(
+  agentId: string,
+  rawPath: string,
+  content: string,
+  options?: { encoding?: "utf8" | "base64" },
+): Promise<void> {
   const path = rawPath.trim();
-  const previous = await readCurrent(agentId, path);
+  const encoding = options?.encoding === "base64" ? "base64" : undefined;
+  const previous = await readCurrent(agentId, path, encoding);
   try {
     await request("write_memory_file", {
       agent_id: agentId,
       path,
       content,
+      ...(encoding ? { encoding } : {}),
       commit_message: `Edit ${path} in Alice Desktop`,
     });
   } catch (error) {
@@ -106,7 +121,12 @@ export async function writeMemoryFile(agentId: string, rawPath: string, content:
     await (
       previous === null
         ? request("delete_memory_file", { agent_id: agentId, path })
-        : request("write_memory_file", { agent_id: agentId, path, content: previous })
+        : request("write_memory_file", {
+            agent_id: agentId,
+            path,
+            content: previous,
+            ...(encoding ? { encoding } : {}),
+          })
     ).catch(() => undefined);
     throw describeMemoryError(error);
   }

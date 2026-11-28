@@ -108,6 +108,38 @@ describe("secrets", () => {
     settings.updateSettings({ apiKey: null });
     expect(settings.getSettings().hasApiKey).toBe(false);
   });
+
+  it("stores the Composio API key once app-wide encrypted and never duplicates it per agent", async () => {
+    settings.updateSettings({ composioApiKey: " ak_composio_secret " });
+    settings.setComposioSessionId("agent-1", "sess-1");
+    settings.setComposioSessionId("agent-2", "sess-2");
+    settings.setComposioAuthConfigId("googledocs", "ac_gdocs_1");
+
+    const raw = savedFile();
+    expect(raw).not.toContain("ak_composio_secret");
+    expect(settings.getSettings().hasComposioApiKey).toBe(true);
+    expect(settings.updateSettings({ composioApiKey: "ak_composio_secret_2" }).connectionChanged).toBe(false);
+
+    await restart();
+    expect(settings.getComposioApiKey()).toBe("ak_composio_secret_2");
+    expect(settings.getComposioSessionId("agent-1")).toBe("sess-1");
+    expect(settings.getComposioSessionId("agent-2")).toBe("sess-2");
+    expect(settings.getComposioAuthConfigId("googledocs")).toBe("ac_gdocs_1");
+
+    settings.updateSettings({ composioApiKey: null });
+    expect(settings.getSettings().hasComposioApiKey).toBe(false);
+  });
+
+  it("persists per-agent enabled Composio toolkits independently and round-trips empty lists", async () => {
+    expect(settings.getComposioEnabledToolkits("agent-1")).toBeNull();
+
+    settings.setComposioEnabledToolkits("agent-1", ["googledocs", "gmail", "googledocs"]);
+    settings.setComposioEnabledToolkits("agent-2", []);
+
+    await restart();
+    expect(settings.getComposioEnabledToolkits("agent-1")).toEqual(["googledocs", "gmail"]);
+    expect(settings.getComposioEnabledToolkits("agent-2")).toEqual([]);
+  });
 });
 
 describe("updateSettings", () => {

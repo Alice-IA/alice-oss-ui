@@ -19,8 +19,10 @@ import type {
   ChatRow,
   ConnectionState,
   ConversationSummary,
+  ConversationSystemSnapshot,
   ExecutionMode,
   HistoryResult,
+  McpServerStatus,
   SendMessageInput,
 } from "../types.js";
 import { startAppServer, type AppServerHandle } from "./app-server.js";
@@ -91,6 +93,67 @@ let stopAdoptionSync: (() => void) | null = null;
 
 const turns = new Map<string, Turn>();
 const conversations = new Map<string, ConversationSummary>();
+const conversationSystem = new Map<string, ConversationSystemSnapshot>();
+
+export function getConversationSystem(conversationId: string): ConversationSystemSnapshot | null {
+  return conversationSystem.get(conversationId) ?? null;
+}
+
+/** Extract system/init metadata from a stream message without swallowing accumulator messages. */
+export function extractSystemInit(message: unknown): ConversationSystemSnapshot | undefined {
+  if (!message || typeof message !== "object") return undefined;
+  const record = message as Record<string, unknown>;
+  const target =
+    record.type === "stream_event" && record.event && typeof record.event === "object"
+      ? (record.event as Record<string, unknown>)
+      : record;
+  if (target.type !== "system" || target.subtype !== "init") return undefined;
+
+  const mcpServers: McpServerStatus[] = Array.isArray(target.mcp_servers)
+    ? target.mcp_servers.flatMap((entry) => {
+        if (!entry || typeof entry !== "object") return [];
+        const server = entry as Record<string, unknown>;
+        if (typeof server.name !== "string") return [];
+        return [
+          {
+            name: server.name,
+            status: typeof server.status === "string" ? server.status : "unknown",
+          },
+        ];
+      })
+    : [];
+
+  const tools = Array.isArray(target.tools)
+    ? target.tools.filter((tool): tool is string => typeof tool === "string")
+    : [];
+
+  return {
+    mcp_servers: mcpServers,
+    tools,
+    cwd: typeof target.cwd === "string" ? target.cwd : "",
+    permission_mode: typeof target.permission_mode === "string" ? target.permission_mode : "",
+    ...(typeof target.memfs_enabled === "boolean"
+      ? { memfs_enabled: target.memfs_enabled }
+      : {}),
+  };
+}
+
+/**
+ * Capture a `system/init` message for `conversationId`, emitting `conversation.system`.
+ * Returns true when the top-level message is `type === "system"` so the stream loop
+ * can skip accumulator processing without swallowing `stream_event` messages.
+ */
+export function captureSystemInit(conversationId: string, message: unknown): boolean {
+  const systemInit = extractSystemInit(message);
+  if (!systemInit) return false;
+  conversationSystem.set(conversationId, systemInit);
+  emit({
+    type: "conversation.system",
+    conversationId,
+    system: systemInit,
+  });
+  return (message as { type?: unknown }).type === "system";
+}
 
 export function initRuntime(emitter: (event: AppEvent) => void): void {
   emit = emitter;
@@ -378,6 +441,7 @@ export async function disconnect(): Promise<void> {
     finishTurn(turn);
   }
   conversations.clear();
+  conversationSystem.clear();
   setControlTarget(null);
   const previousClient = client;
   const previousServer = server;
@@ -453,6 +517,7 @@ export async function deleteAgent(agentId: string): Promise<void> {
     if (conversation.agentId !== agentId) continue;
     await stopTurn(conversation.id);
     conversations.delete(conversation.id);
+    conversationSystem.delete(conversation.id);
     forgetConversation(conversation.id);
   }
   await sdk.agents.delete(agentId);
@@ -664,6 +729,7 @@ export async function archiveConversation(conversationId: string): Promise<void>
   await stopTurn(conversationId);
   await sdk.conversations.update(conversationId, { archived: true });
   conversations.delete(conversationId);
+  conversationSystem.delete(conversationId);
   forgetConversation(conversationId);
 }
 
@@ -768,6 +834,7 @@ async function runTurn(
 
     for await (const message of turn.session.stream()) {
       if (turn.finished) return;
+      if (captureSystemInit(turn.conversationId, message)) continue;
       switch (message.type) {
         case "error":
           failure = describeError(message.errorDetail ?? message.message);

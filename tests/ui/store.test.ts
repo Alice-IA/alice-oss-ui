@@ -18,6 +18,7 @@ const settings: AppSettings = {
   apiBaseUrl: "",
   hasApiKey: false,
   hasServerToken: false,
+  hasComposioApiKey: false,
   permissionMode: "standard",
   agentId: "agent-2", lastConversationByAgent: {},
   recentCwds: ["/recent"],
@@ -67,6 +68,14 @@ function createBridge() {
     readMemoryFileAt: vi.fn(),
     listSkills: vi.fn(async (): Promise<InstalledSkill[]> => []),
     deleteSkill: vi.fn(async () => undefined),
+    listSkillCollection: vi.fn(async () => ({ items: [], error: null })),
+    installSkillFromGitHub: vi.fn(async () => ({
+      status: "installed" as const,
+      skillName: "skill-a",
+      folder: "skill-a",
+      fileCount: 1,
+    })),
+    cancelSkillInstall: vi.fn(async () => undefined),
     getAvailableSkills: vi.fn(async (): Promise<AvailableSkill[]> => []),
     syncDeviceStatus: vi.fn(async (): Promise<AvailableSkill[]> => []),
     skillEnable: vi.fn(async () => "skill-a"),
@@ -124,6 +133,18 @@ function createBridge() {
     agentRailStatus: vi.fn().mockResolvedValue({ agentId: "", latestAt: null, latestConversationId: null }),
     schedulesByConversation: vi.fn().mockResolvedValue({}),
     listMonitors: vi.fn().mockResolvedValue([]),
+    getConversationSystem: vi.fn().mockResolvedValue(null),
+    testComposioConnection: vi.fn(),
+    listComposioToolkits: vi.fn(),
+    listComposioConnectedAccounts: vi.fn(),
+    getComposioSessionState: vi.fn().mockResolvedValue({ status: "none" }),
+    toggleComposioToolkit: vi.fn(),
+    setComposioMasterEnabled: vi.fn(),
+    connectComposioToolkit: vi.fn(),
+    cancelComposioConnect: vi.fn(),
+    attachComposioToAgent: vi.fn(),
+    listAgentMcpServers: vi.fn().mockResolvedValue([]),
+    addCustomMcpServer: vi.fn(),
     listDirectory: vi.fn().mockResolvedValue({ path: "", folders: [], files: [], hasMore: false, success: true }),
     readTextFile: vi.fn().mockResolvedValue(""),
     readBinaryFile: vi.fn().mockResolvedValue(""),
@@ -508,5 +529,61 @@ describe("skills", () => {
     };
     state().handleEvent({ type: "skills.updated", skills: [skill] });
     expect(state().skills).toEqual([skill]);
+  });
+
+  it("installs a skill from GitHub and refreshes installedSkills without manual refresh", async () => {
+    const installed: InstalledSkill = {
+      name: "morph-warpgrep",
+      description: "Fast grep",
+      path: "skills/morph-warpgrep/SKILL.md",
+      size: 120,
+      fileCount: 3,
+    };
+    bridge.listSkills.mockResolvedValue([installed]);
+    bridge.installSkillFromGitHub.mockResolvedValueOnce({
+      status: "installed",
+      skillName: "morph-warpgrep",
+      folder: "morph-warpgrep",
+      fileCount: 3,
+    });
+
+    const result = await state().installSkillFromGitHub(
+      "https://github.com/letta-ai/skills/tree/main/tools/morph-warpgrep",
+    );
+    expect(result.status).toBe("installed");
+    expect(bridge.listSkills).toHaveBeenCalledWith("agent-2");
+    expect(state().installedSkills).toEqual([installed]);
+  });
+
+  it("refreshes installedSkills on turn.finished when viewing skills and on openSkills after ask", async () => {
+    const createdSkill: InstalledSkill = {
+      name: "weekly-plan",
+      description: "Sunday planning",
+      path: "skills/weekly-plan/SKILL.md",
+      size: 90,
+      fileCount: 1,
+    };
+    bridge.sendMessage.mockResolvedValue(conversation("conv-1"));
+    bridge.listSkills.mockResolvedValue([createdSkill]);
+
+    state().openChat("conv-1");
+    await state().send("Create a skill in my skills memory for: weekly planning");
+    expect(state().view).toBe("chat");
+    expect(bridge.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agentId: "agent-2",
+        conversationId: "conv-1",
+        text: "Create a skill in my skills memory for: weekly planning",
+      }),
+    );
+
+    state().openSkills();
+    await flush();
+    expect(state().installedSkills).toEqual([createdSkill]);
+
+    bridge.listSkills.mockClear();
+    state().handleEvent({ type: "turn.finished", conversationId: "conv-1" });
+    await flush();
+    expect(bridge.listSkills).toHaveBeenCalledWith("agent-2");
   });
 });

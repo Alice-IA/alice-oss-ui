@@ -15,7 +15,14 @@ vi.mock("electron", () => ({
   },
 }));
 
-const { selectConnectionTarget, selectControlTarget, remoteEnvControlUrl } = await import("../../src/electron/libs/runtime");
+const {
+  captureSystemInit,
+  extractSystemInit,
+  getConversationSystem,
+  remoteEnvControlUrl,
+  selectConnectionTarget,
+  selectControlTarget,
+} = await import("../../src/electron/libs/runtime");
 
 describe("selectConnectionTarget", () => {
   const remoteConfig: ConnectionConfig = {
@@ -162,6 +169,76 @@ describe("selectControlTarget", () => {
       ),
     ).toEqual({
       url: "wss://custom.letta.example/v1/environments/conn-456/status/ws?conversationId=default&channel=stream&token=sk-let-1",
+    });
+  });
+});
+
+describe("system/init detection", () => {
+  it("extracts mcp_servers, tool names, cwd, permission_mode, and memfs_enabled from system/init", () => {
+    const snapshot = extractSystemInit({
+      type: "system",
+      subtype: "init",
+      session_id: "sess-1",
+      agent_id: "agent-1",
+      conversation_id: "conv-1",
+      model: "anthropic/claude-sonnet",
+      tools: ["Bash", "Read", 123, "mcp__github__list_issues"],
+      cwd: "/workspace",
+      mcp_servers: [
+        { name: "github", status: "connected" },
+        { name: "slack", status: "error" },
+        { bad: true },
+      ],
+      permission_mode: "acceptEdits",
+      slash_commands: ["/help"],
+      memfs_enabled: true,
+    });
+
+    expect(snapshot).toEqual({
+      mcp_servers: [
+        { name: "github", status: "connected" },
+        { name: "slack", status: "error" },
+      ],
+      tools: ["Bash", "Read", "mcp__github__list_issues"],
+      cwd: "/workspace",
+      permission_mode: "acceptEdits",
+      memfs_enabled: true,
+    });
+  });
+
+  it("ignores non-init and accumulator messages without swallowing them", () => {
+    expect(extractSystemInit({ type: "system", subtype: "status" })).toBeUndefined();
+    expect(extractSystemInit({ type: "assistant", content: "hello" })).toBeUndefined();
+    expect(
+      extractSystemInit({
+        type: "stream_event",
+        uuid: "u1",
+        event: { message_type: "assistant_message", content: "hi" },
+      }),
+    ).toBeUndefined();
+
+    expect(captureSystemInit("conv-ignore", { type: "assistant", content: "hello" })).toBe(false);
+    expect(getConversationSystem("conv-ignore")).toBeNull();
+  });
+
+  it("stores system/init snapshot per conversation and returns true only for top-level system messages", () => {
+    const consumed = captureSystemInit("conv-sys-1", {
+      type: "system",
+      subtype: "init",
+      mcp_servers: [{ name: "linear", status: "ready" }],
+      tools: ["mcp__linear__list_issues"],
+      cwd: "/repo",
+      permission_mode: "standard",
+      memfs_enabled: false,
+    });
+
+    expect(consumed).toBe(true);
+    expect(getConversationSystem("conv-sys-1")).toEqual({
+      mcp_servers: [{ name: "linear", status: "ready" }],
+      tools: ["mcp__linear__list_issues"],
+      cwd: "/repo",
+      permission_mode: "standard",
+      memfs_enabled: false,
     });
   });
 });

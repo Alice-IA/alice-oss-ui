@@ -2,12 +2,17 @@ import { create } from "zustand";
 import { classifyFilePath, imageMimeType, isUtf8DecodeError } from "./lib/files";
 import { mergeHistory, optimisticUserRow, rowIdentity, upsertRows } from "./lib/rows";
 import type {
+  AgentMcpServerSummary,
   AgentSummary,
   AgentUpdate,
   AppEvent,
   AppSettings,
   ApprovalDecision,
   AvailableSkill,
+  CollectionSkill,
+  ComposioConnectedAccount,
+  ComposioSessionState,
+  ComposioToolkit,
   ComputerSelectorField,
   ComputerSummary,
   ApprovalRequest,
@@ -15,11 +20,14 @@ import type {
   ChatTextRow,
   ConnectionState,
   ConversationSummary,
+  ConversationSystemSnapshot,
+  CustomMcpServerInput,
   InstalledSkill,
   MemoryFile,
   ModelOption,
   ProviderSummary,
   SettingsUpdate,
+  SkillInstallResult,
 } from "./types";
 
 const api = window.bridge;
@@ -173,6 +181,27 @@ type AppState = {
       completionTokens: number | null;
     }
   >;
+  /** conversationId -> latest reported system/init snapshot. */
+  conversationSystem: Record<string, ConversationSystemSnapshot>;
+  agentMcpServers: Record<string, AgentMcpServerSummary[]>;
+  composioAccounts: Record<string, ComposioConnectedAccount[]>;
+  composioExpiredAccounts: Record<string, ComposioConnectedAccount[]>;
+  composioSessionState: Record<string, ComposioSessionState>;
+  composioEnabledToolkits: Record<string, string[]>;
+  composioToggleBusy: Record<string, boolean>;
+  connectorsLoading: boolean;
+  connectorsError: string | null;
+  composioToolkits: ComposioToolkit[];
+  composioNextCursor: string | null;
+  composioTotalItems: number;
+  composioSearch: string;
+  composioToolkitsLoading: boolean;
+  composioToolkitsError: string | null;
+  composioConnectState:
+    | { status: "idle" }
+    | { status: "waiting"; toolkitSlug: string; toolkitName?: string }
+    | { status: "done"; toolkitSlug: string; restartRequired: boolean }
+    | { status: "error"; error: string };
   /** Handover lifecycle: disconnect detected → switching → stable. */
   remoteHandover: { phase: "stable" } | { phase: "switching"; since: number; reason: string };
   /** Live adoption state (owned vs adopted registration) — event-driven. */
@@ -192,13 +221,24 @@ type AppState = {
   /** null until loaded, or when the backend manages providers itself. */
   providers: ProviderSummary[] | null;
   /** What the main area shows for the selected agent. */
-  view: "chat" | "memory" | "schedules" | "archived" | "skills" | "files";
+  view: "chat" | "memory" | "schedules" | "archived" | "skills" | "files" | "connectors";
   memory: MemoryState | null;
   filesByRoot: Record<string, FilesRootState>;
   installedSkills: InstalledSkill[];
   skills: AvailableSkill[];
   skillsLoading: boolean;
   skillsError: string | null;
+  skillCollection: CollectionSkill[];
+  skillCollectionLoading: boolean;
+  skillCollectionError: string | null;
+  skillInstallProgress: {
+    installId: string;
+    sourceUrl: string;
+    phase: "fetching" | "writing";
+    completed: number;
+    total: number;
+    skillName?: string;
+  } | null;
   conversations: ConversationSummary[];
   archivedByAgent: Record<string, ConversationSummary[]>;
   archivedLoading: boolean;
@@ -258,6 +298,17 @@ type AppState = {
   openArchived: () => void;
   openSkills: () => void;
   openFiles: () => void;
+  openConnectors: () => void;
+  refreshConnectors: () => Promise<void>;
+  loadYourConnectors: () => Promise<void>;
+  refreshComposioSessionState: () => Promise<void>;
+  loadComposioToolkits: (options?: { search?: string; append?: boolean }) => Promise<void>;
+  connectComposioToolkit: (toolkitSlug: string, toolkit?: Partial<ComposioToolkit>) => Promise<void>;
+  cancelComposioConnect: () => void;
+  toggleComposioToolkit: (toolkitSlug: string, enabled: boolean) => Promise<void>;
+  setComposioMasterEnabled: (enabled: boolean) => Promise<void>;
+  attachComposioToAgent: () => Promise<void>;
+  addCustomMcpServer: (server: CustomMcpServerInput) => Promise<void>;
   loadFolder: (root: string, folderPath: string) => Promise<void>;
   loadMoreFolder: (root: string, folderPath: string) => Promise<void>;
   toggleFolder: (root: string, folderPath: string) => Promise<void>;
@@ -266,6 +317,12 @@ type AppState = {
   refreshArchived: () => Promise<void>;
   loadSkills: () => Promise<void>;
   deleteInstalledSkill: (skillPath: string) => Promise<void>;
+  loadSkillCollection: (forceRefresh?: boolean) => Promise<void>;
+  installSkillFromGitHub: (
+    url: string,
+    options?: { overwrite?: boolean; installId?: string },
+  ) => Promise<SkillInstallResult>;
+  cancelSkillInstall: (installId?: string) => void;
   syncSkills: () => Promise<void>;
   enableSkill: (skillPath: string) => Promise<string>;
   disableSkill: (name: string) => Promise<string>;
@@ -350,6 +407,22 @@ const CLEARED = {
   agentActivity: {},
   monitorSchedules: {},
   conversationUsage: {},
+  conversationSystem: {},
+  agentMcpServers: {},
+  composioAccounts: {},
+  composioExpiredAccounts: {},
+  composioSessionState: {},
+  composioEnabledToolkits: {},
+  composioToggleBusy: {},
+  connectorsLoading: false,
+  connectorsError: null,
+  composioToolkits: [],
+  composioNextCursor: null,
+  composioTotalItems: 0,
+  composioSearch: "",
+  composioToolkitsLoading: false,
+  composioToolkitsError: null,
+  composioConnectState: { status: "idle" },
   remoteAdoption: { kind: "none" },
   remoteAuth: { status: "idle" },
   providers: null,
@@ -360,6 +433,10 @@ const CLEARED = {
   skills: [],
   skillsLoading: false,
   skillsError: null,
+  skillCollection: [],
+  skillCollectionLoading: false,
+  skillCollectionError: null,
+  skillInstallProgress: null,
   conversations: [],
   archivedByAgent: {},
   archivedLoading: false,
@@ -535,6 +612,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         });
         // The agent may have rewritten its memory during the turn.
         if (get().view === "memory") void get().loadMemory();
+        if (get().view === "skills") void get().loadSkills();
         break;
       case "approval.requested":
         set((state) => ({
@@ -591,8 +669,36 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
         break;
       }
+      case "conversation.system":
+        set((state) => ({
+          conversationSystem: {
+            ...state.conversationSystem,
+            [event.conversationId]: event.system,
+          },
+        }));
+        break;
       case "skills.updated":
         set({ skills: event.skills });
+        break;
+      case "skills.install_progress":
+        set((state) => {
+          if (
+            state.skillInstallProgress &&
+            state.skillInstallProgress.installId !== event.installId
+          ) {
+            return state;
+          }
+          return {
+            skillInstallProgress: {
+              installId: event.installId,
+              sourceUrl: state.skillInstallProgress?.sourceUrl ?? "",
+              phase: event.phase,
+              completed: event.completed,
+              total: event.total,
+              ...(event.skillName ? { skillName: event.skillName } : {}),
+            },
+          };
+        });
         break;
       case "menu":
         if (event.command === "new-chat") get().openChat(null);
@@ -1037,6 +1143,235 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
+  openConnectors: () => {
+    set({ view: "connectors" });
+    void get().refreshConnectors();
+    if (get().settings?.hasComposioApiKey && get().composioToolkits.length === 0) {
+      void get().loadComposioToolkits();
+    }
+  },
+
+  refreshConnectors: async () => {
+    const conversationId = get().activeId;
+    if (conversationId) {
+      try {
+        const snapshot = await api.getConversationSystem(conversationId);
+        if (snapshot) {
+          set((state) => ({
+            conversationSystem: {
+              ...state.conversationSystem,
+              [conversationId]: snapshot,
+            },
+          }));
+        }
+      } catch {
+        // Keep the last snapshot already in state if main has none or is unavailable.
+      }
+    }
+    await get().loadYourConnectors();
+  },
+
+  loadYourConnectors: async () => {
+    const agentId = get().agentId;
+    if (!agentId) return;
+    set({ connectorsLoading: true, connectorsError: null });
+    try {
+      const hasKey = Boolean(get().settings?.hasComposioApiKey);
+      const [servers, summary, sessionState] = await Promise.all([
+        api.listAgentMcpServers(agentId).catch((err: unknown) => {
+          throw err;
+        }),
+        hasKey
+          ? api.listComposioConnectedAccounts(agentId)
+          : Promise.resolve({ active: [], expired: [] }),
+        hasKey
+          ? api.getComposioSessionState(agentId)
+          : Promise.resolve({ status: "none" } as ComposioSessionState),
+      ]);
+      set((state) => ({
+        agentMcpServers: { ...state.agentMcpServers, [agentId]: servers },
+        composioAccounts: { ...state.composioAccounts, [agentId]: summary.active },
+        composioExpiredAccounts: { ...state.composioExpiredAccounts, [agentId]: summary.expired },
+        composioSessionState: { ...state.composioSessionState, [agentId]: sessionState },
+        ...(sessionState.status === "ok" && sessionState.enabledToolkits !== null
+          ? {
+              composioEnabledToolkits: {
+                ...state.composioEnabledToolkits,
+                [agentId]: sessionState.enabledToolkits,
+              },
+            }
+          : {}),
+        connectorsLoading: false,
+      }));
+    } catch (error) {
+      set({ connectorsLoading: false, connectorsError: errorMessage(error) });
+    }
+  },
+
+  refreshComposioSessionState: async () => {
+    const agentId = get().agentId;
+    if (!agentId || !get().settings?.hasComposioApiKey) return;
+    const sessionState = await api.getComposioSessionState(agentId);
+    set((state) => ({
+      composioSessionState: { ...state.composioSessionState, [agentId]: sessionState },
+      ...(sessionState.status === "ok" && sessionState.enabledToolkits !== null
+        ? {
+            composioEnabledToolkits: {
+              ...state.composioEnabledToolkits,
+              [agentId]: sessionState.enabledToolkits,
+            },
+          }
+        : {}),
+    }));
+  },
+
+  toggleComposioToolkit: async (toolkitSlug, enabled) => {
+    const agentId = get().agentId;
+    if (!agentId) return;
+    const busyKey = `${agentId}:${toolkitSlug}`;
+    set((state) => ({
+      connectorsError: null,
+      composioToggleBusy: { ...state.composioToggleBusy, [busyKey]: true },
+    }));
+    try {
+      const result = await api.toggleComposioToolkit({ agentId, toolkitSlug, enabled });
+      const servers = await api.listAgentMcpServers(agentId).catch(() => get().agentMcpServers[agentId] ?? []);
+      set((state) => ({
+        agentMcpServers: { ...state.agentMcpServers, [agentId]: servers },
+        composioEnabledToolkits: {
+          ...state.composioEnabledToolkits,
+          [agentId]: result.enabledToolkits,
+        },
+        composioSessionState: {
+          ...state.composioSessionState,
+          [agentId]: {
+            status: "ok",
+            sessionId: result.sessionId,
+            enabledToolkits: result.enabledToolkits,
+          },
+        },
+        composioToggleBusy: { ...state.composioToggleBusy, [busyKey]: false },
+      }));
+    } catch (error) {
+      set((state) => ({
+        connectorsError: errorMessage(error),
+        composioToggleBusy: { ...state.composioToggleBusy, [busyKey]: false },
+      }));
+    }
+  },
+
+  setComposioMasterEnabled: async (enabled) => {
+    const agentId = get().agentId;
+    if (!agentId) return;
+    const busyKey = `${agentId}:__master__`;
+    set((state) => ({
+      connectorsError: null,
+      composioToggleBusy: { ...state.composioToggleBusy, [busyKey]: true },
+    }));
+    try {
+      await api.setComposioMasterEnabled({ agentId, enabled });
+      await get().loadYourConnectors();
+    } catch (error) {
+      set({ connectorsError: errorMessage(error) });
+    } finally {
+      set((state) => ({
+        composioToggleBusy: { ...state.composioToggleBusy, [busyKey]: false },
+      }));
+    }
+  },
+
+  loadComposioToolkits: async (options = {}) => {
+    if (!get().settings?.hasComposioApiKey) return;
+    const append = options.append === true;
+    const search = options.search !== undefined ? options.search : get().composioSearch;
+    const cursor = append ? get().composioNextCursor : null;
+    if (append && !cursor) return;
+
+    set({ composioToolkitsLoading: true, composioToolkitsError: null, composioSearch: search });
+    try {
+      const page = await api.listComposioToolkits({ search, limit: 24, cursor });
+      set((state) => ({
+        composioToolkits: append
+          ? [...state.composioToolkits, ...page.items]
+          : page.items,
+        composioNextCursor: page.next_cursor,
+        composioTotalItems: page.total_items,
+        composioToolkitsLoading: false,
+      }));
+    } catch (error) {
+      set({
+        composioToolkitsLoading: false,
+        composioToolkitsError: errorMessage(error),
+      });
+    }
+  },
+
+  connectComposioToolkit: async (toolkitSlug, toolkit) => {
+    const agentId = get().agentId;
+    if (!agentId) return;
+    set({
+      composioConnectState: {
+        status: "waiting",
+        toolkitSlug,
+        toolkitName: toolkit?.name,
+      },
+    });
+    try {
+      const result = await api.connectComposioToolkit({ agentId, toolkitSlug, toolkit });
+      set({
+        composioConnectState: {
+          status: "done",
+          toolkitSlug,
+          restartRequired: result.restartRequired,
+        },
+      });
+      await get().loadYourConnectors();
+    } catch (error) {
+      set({
+        composioConnectState: { status: "error", error: errorMessage(error) },
+      });
+    }
+  },
+
+  cancelComposioConnect: () => {
+    const agentId = get().agentId;
+    if (agentId) void api.cancelComposioConnect(agentId).catch(() => undefined);
+    set({ composioConnectState: { status: "idle" } });
+  },
+
+  attachComposioToAgent: async () => {
+    const agentId = get().agentId;
+    if (!agentId) return;
+    set({ connectorsError: null });
+    try {
+      await api.attachComposioToAgent(agentId);
+      set({
+        composioConnectState: {
+          status: "done",
+          toolkitSlug: "composio",
+          restartRequired: true,
+        },
+      });
+      await get().loadYourConnectors();
+    } catch (error) {
+      set({ connectorsError: errorMessage(error) });
+    }
+  },
+
+  addCustomMcpServer: async (server) => {
+    const agentId = get().agentId;
+    if (!agentId) return;
+    await api.addCustomMcpServer({ agentId, server });
+    set({
+      composioConnectState: {
+        status: "done",
+        toolkitSlug: server.name,
+        restartRequired: true,
+      },
+    });
+    await get().loadYourConnectors();
+  },
+
   loadFolder: async (root, folderPath) => {
     const existing = get().filesByRoot[root]?.children[folderPath];
     if (existing?.loading) return;
@@ -1413,6 +1748,62 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ skillsError: errorMessage(error) });
       throw error;
     }
+  },
+
+  loadSkillCollection: async (forceRefresh = false) => {
+    set({ skillCollectionLoading: true, skillCollectionError: null });
+    try {
+      const result = await api.listSkillCollection(forceRefresh);
+      set({
+        skillCollection: result.items,
+        skillCollectionLoading: false,
+        skillCollectionError: result.error,
+      });
+    } catch (error) {
+      set({
+        skillCollectionLoading: false,
+        skillCollectionError: errorMessage(error),
+      });
+    }
+  },
+
+  installSkillFromGitHub: async (url, options = {}) => {
+    const { agentId } = get();
+    if (!agentId) throw new Error("No agent is selected.");
+    const installId = options.installId ?? crypto.randomUUID();
+    set({
+      skillsError: null,
+      skillInstallProgress: {
+        installId,
+        sourceUrl: url,
+        phase: "fetching",
+        completed: 0,
+        total: 0,
+      },
+    });
+    try {
+      const result = await api.installSkillFromGitHub({
+        agentId,
+        url,
+        installId,
+        overwrite: options.overwrite,
+      });
+      if (result.status === "installed") {
+        await get().loadSkills();
+      }
+      return result;
+    } finally {
+      set((state) =>
+        state.skillInstallProgress?.installId === installId
+          ? { skillInstallProgress: null }
+          : state,
+      );
+    }
+  },
+
+  cancelSkillInstall: (installId) => {
+    const id = installId ?? get().skillInstallProgress?.installId;
+    if (id) void api.cancelSkillInstall(id);
   },
 
   syncSkills: async () => {
@@ -1930,7 +2321,7 @@ export function selectIsCloudOnly(state: {
 }
 
 export function cloudOnlyMessage(feature: "Memory" | "Skills" | "Schedules"): string {
-  return `${feature} needs a Letta app server. Cloud-only mode runs without one — switch to Private server or a self-hosted server.`;
+  return `${feature} needs an Alice app server. Cloud-only mode runs without one — switch to Private server or a self-hosted server.`;
 }
 
 export { EMPTY_CHAT };

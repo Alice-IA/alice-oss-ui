@@ -60,7 +60,7 @@ export function setControlTarget(next: ControlTarget | null): void {
 }
 
 function connect(): Promise<AppServerClient> {
-  if (!target) return Promise.reject(new Error("Not connected to Letta."));
+  if (!target) return Promise.reject(new Error("Not connected to Alice."));
   if (connection) return connection;
 
   const opening: Promise<AppServerClient> = createAppServerClient(target)
@@ -138,7 +138,7 @@ export async function requestChunks<TResponse extends Reply & { done: boolean }>
       else resolve(chunks);
     };
     const timer = setTimeout(() => finish(new Error(`${type} timed out.`)), timeoutMs);
-    const stopWatching = client.onDisconnect(() => finish(new Error("Lost the connection to Letta.")));
+    const stopWatching = client.onDisconnect(() => finish(new Error("Lost the connection to Alice.")));
     const stopListening = client.onMessage((message) => {
       if (!isReply(message, `${type}_response`, requestId)) return;
       const chunk = message as TResponse;

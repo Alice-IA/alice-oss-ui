@@ -171,6 +171,8 @@ function createWindow(): void {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
+  if (process.platform === "win32") app.setAppUserModelId("dev.argusai.alice");
+
   app.on("second-instance", () => {
     if (!mainWindow) return;
     if (mainWindow.isMinimized()) mainWindow.restore();

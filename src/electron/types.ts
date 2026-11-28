@@ -22,6 +22,7 @@ export type AppSettings = {
   /** Secrets never leave the main process; the renderer only learns whether one is set. */
   hasApiKey: boolean;
   hasServerToken: boolean;
+  hasComposioApiKey: boolean;
   permissionMode: PermissionMode;
   /** Agent selected for the current backend. */
   agentId: string | null;
@@ -38,6 +39,7 @@ export type SettingsUpdate = {
   /** A string replaces the saved secret, null clears it, undefined keeps it. */
   apiKey?: string | null;
   serverToken?: string | null;
+  composioApiKey?: string | null;
   permissionMode?: PermissionMode;
   agentId?: string | null;
   /** Merge-in: agent id -> last-open conversation id. */
@@ -160,7 +162,43 @@ export type InstalledSkill = {
   description: string;
   path: string;
   size: number;
+  fileCount?: number;
+  needsSetup?: boolean;
 };
+
+export type CollectionSkill = {
+  id: string;
+  category: string;
+  folderName: string;
+  repoPath: string;
+  url: string;
+  name: string;
+  description: string;
+  fileCount: number;
+  needsSetup?: boolean;
+};
+
+export type SkillCollectionResult = {
+  items: CollectionSkill[];
+  error: string | null;
+};
+
+export type SkillInstallResult =
+  | {
+      status: "installed";
+      skillName: string;
+      folder: string;
+      fileCount: number;
+    }
+  | {
+      status: "conflict";
+      skillName: string;
+      folder: string;
+      existingPath: string;
+    }
+  | {
+      status: "cancelled";
+    };
 
 export type SkillSource = "bundled" | "global" | "agent" | "project";
 
@@ -256,6 +294,106 @@ export type SendMessageInput = {
   attachments?: import("./libs/attachments.js").AttachmentView[];
 };
 
+export type McpServerStatus = {
+  name: string;
+  status: string;
+};
+
+export type ConversationSystemSnapshot = {
+  mcp_servers: McpServerStatus[];
+  tools: string[];
+  cwd: string;
+  permission_mode: string;
+  memfs_enabled?: boolean;
+};
+
+export type AgentMcpServerSummary =
+  | {
+      name: string;
+      transport: "http" | "sse";
+      url: string;
+      headerKeys: string[];
+    }
+  | {
+      name: string;
+      transport: "stdio";
+      command: string;
+      args: string[];
+      envKeys: string[];
+    };
+
+export type CustomMcpServerInput = {
+  name: string;
+  transport: "http" | "sse" | "stdio";
+  url?: string;
+  headers?: Record<string, string>;
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+};
+
+export type ComposioToolkit = {
+  slug: string;
+  name: string;
+  description: string;
+  logo: string;
+  categories: string[];
+  auth_schemes: string[];
+  no_auth: boolean;
+  auth_guide_url?: string | null;
+  tools_count: number;
+  type: string;
+  toolkit_type: string;
+};
+
+export type ComposioToolkitPage = {
+  items: ComposioToolkit[];
+  next_cursor: string | null;
+  total_items: number;
+};
+
+export type ComposioAuthConfig = {
+  id: string;
+  type: "default" | "custom";
+  auth_scheme: string;
+  is_composio_managed: boolean;
+  status: string;
+  toolkit: { slug: string; name: string };
+};
+
+export type ComposioConnectedAccount = {
+  id: string;
+  toolkitSlug: string;
+  status: string;
+  authConfigId: string;
+  isDisabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+  /** Number of ACTIVE accounts deduplicated into this toolkit row. */
+  accountCount?: number;
+};
+
+export type ComposioAccountSummary = {
+  active: ComposioConnectedAccount[];
+  expired: ComposioConnectedAccount[];
+};
+
+export type ComposioSessionState =
+  | { status: "none" }
+  | { status: "ok"; sessionId: string; enabledToolkits: string[] | null }
+  | { status: "unreadable"; sessionId: string; error: string };
+
+export type ConnectComposioResult = {
+  connectedAccountId: string | null;
+  toolkitSlug: string;
+  status: string;
+  sessionId: string;
+  restartRequired: boolean;
+  authConfigId?: string | null;
+  redirectUrl?: string | null;
+  skippedAuth?: boolean;
+};
+
 /** Main -> renderer push events. */
 // (remote_auth variant appended below)
 export type AppEvent =
@@ -280,7 +418,16 @@ export type AppEvent =
   | { type: "approval.requested"; conversationId: string; agentId?: string; request: ApprovalRequest }
   | { type: "approval.resolved"; conversationId: string; requestId: string }
   | { type: "conversation.updated"; conversation: ConversationSummary }
+  | { type: "conversation.system"; conversationId: string; system: ConversationSystemSnapshot }
   | { type: "skills.updated"; skills: AvailableSkill[] }
+  | {
+      type: "skills.install_progress";
+      installId: string;
+      phase: "fetching" | "writing";
+      completed: number;
+      total: number;
+      skillName?: string;
+    }
   | { type: "menu"; command: "new-chat" | "settings" };
 
 /** Renderer -> main requests. Every method is an `ipcRenderer.invoke` round trip. */
@@ -295,6 +442,28 @@ export type AppRequests = {
   getAllConversationEnvs(): Record<string, ComputerSelectorField | null>;
   getAgentLayout(): { order: string[]; pinned: string[] };
   listMonitors(input: { conversationId: string }): Array<{ id: string; description: string | null; status: string | null; kind: string | null }> | Array<{ id: string; description: string; status: "unavailable"; kind: "error" }>;
+  getConversationSystem(conversationId: string): ConversationSystemSnapshot | null;
+  testComposioConnection(input?: { apiKey?: string }): { ok: boolean; totalItems?: number; error?: string };
+  listComposioToolkits(input?: { search?: string; limit?: number; cursor?: string | null }): ComposioToolkitPage;
+  listComposioConnectedAccounts(agentId: string): ComposioAccountSummary;
+  getComposioSessionState(agentId: string): ComposioSessionState;
+  toggleComposioToolkit(input: { agentId: string; toolkitSlug: string; enabled: boolean }): {
+    sessionId: string;
+    enabledToolkits: string[];
+  };
+  setComposioMasterEnabled(input: { agentId: string; enabled: boolean }): {
+    enabled: boolean;
+    enabledToolkits?: string[];
+  };
+  connectComposioToolkit(input: {
+    agentId: string;
+    toolkitSlug: string;
+    toolkit?: Partial<ComposioToolkit>;
+  }): ConnectComposioResult;
+  cancelComposioConnect(agentId: string): void;
+  attachComposioToAgent(agentId: string): { sessionId: string; settingsPath: string; backupPath: string };
+  listAgentMcpServers(agentId: string): AgentMcpServerSummary[];
+  addCustomMcpServer(input: { agentId: string; server: CustomMcpServerInput }): { settingsPath: string; backupPath: string };
   agentRailStatus(input: { agentId: string }): Promise<{ agentId: string; latestAt: string | null; latestConversationId: string | null }>;
   setAgentLayout(input: { order: string[]; pinned: string[] }): { order: string[]; pinned: string[] };
   setConversationEnv(input: {
@@ -369,12 +538,25 @@ export type AppRequests = {
   disconnectProvider(input: { providerId: string; providerName?: string }): ProviderSummary[];
   listMemory(agentId: string): MemoryOverview;
   readMemoryFile(agentId: string, path: string): string;
-  writeMemoryFile(agentId: string, path: string, content: string): void;
+  writeMemoryFile(
+    agentId: string,
+    path: string,
+    content: string,
+    options?: { encoding?: "utf8" | "base64" },
+  ): void;
   deleteMemoryFile(agentId: string, path: string): void;
   listMemoryHistory(agentId: string, path: string): MemoryCommit[];
   readMemoryFileAt(agentId: string, path: string, sha: string): string;
   listSkills(agentId: string): InstalledSkill[];
   deleteSkill(agentId: string, skillPath: string): void;
+  listSkillCollection(forceRefresh?: boolean): SkillCollectionResult;
+  installSkillFromGitHub(input: {
+    agentId: string;
+    url: string;
+    installId: string;
+    overwrite?: boolean;
+  }): SkillInstallResult;
+  cancelSkillInstall(installId: string): void;
   getAvailableSkills(): AvailableSkill[];
   syncDeviceStatus(input?: { agentId?: string | null; conversationId?: string | null }): AvailableSkill[];
   skillEnable(skillPath: string): string;

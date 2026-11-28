@@ -75,6 +75,12 @@ function SettingsForm({ settings, onClose }: { settings: AppSettings; onClose: (
   const [apiBaseUrl, setApiBaseUrl] = useState(settings.apiBaseUrl);
   const [serverUrl, setServerUrl] = useState(settings.serverUrl);
   const [serverToken, setServerToken] = useState("");
+  const [composioApiKey, setComposioApiKey] = useState("");
+  const [composioTesting, setComposioTesting] = useState(false);
+  const [composioTestResult, setComposioTestResult] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
   const [savedConnections, setSavedConnections] = useState<SavedConnection[]>([]);
   const [saveName, setSaveName] = useState("");
   const [saving, setSaving] = useState(false);
@@ -93,6 +99,9 @@ function SettingsForm({ settings, onClose }: { settings: AppSettings; onClose: (
       update.serverUrl = serverUrl;
       if (serverToken.trim()) update.serverToken = serverToken;
     }
+    if (composioApiKey.trim()) {
+      update.composioApiKey = composioApiKey.trim();
+    }
     try {
       const savedMode = await window.bridge.getExecutionMode();
       if (mode !== savedMode) await window.bridge.setExecutionMode(mode);
@@ -104,11 +113,36 @@ function SettingsForm({ settings, onClose }: { settings: AppSettings; onClose: (
       await saveSettings(update);
       setApiKey("");
       setServerToken("");
+      setComposioApiKey("");
       onClose();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const testComposio = async () => {
+    setComposioTesting(true);
+    setComposioTestResult(null);
+    try {
+      const res = await api.testComposioConnection(
+        composioApiKey.trim() ? { apiKey: composioApiKey.trim() } : undefined,
+      );
+      if (res.ok) {
+        const countText =
+          typeof res.totalItems === "number" ? ` (${res.totalItems} toolkits available)` : "";
+        setComposioTestResult({ ok: true, message: `Connected${countText}.` });
+      } else {
+        setComposioTestResult({ ok: false, message: res.error ?? "Connection failed." });
+      }
+    } catch (failure) {
+      setComposioTestResult({
+        ok: false,
+        message: failure instanceof Error ? failure.message : String(failure),
+      });
+    } finally {
+      setComposioTesting(false);
     }
   };
 
@@ -369,6 +403,55 @@ function SettingsForm({ settings, onClose }: { settings: AppSettings; onClose: (
           </Field>
         </div>
       )}
+
+      <fieldset className="grid gap-2.5 rounded-xl border border-border p-3.5">
+        <legend className="px-1 text-xs font-medium text-ink-700">Composio</legend>
+        <Field
+          label="Project API key"
+          hint={
+            settings.hasComposioApiKey
+              ? "A key is saved encrypted. Enter a new one to replace it."
+              : "Stored once app-wide, encrypted. Used for managed connector OAuth and MCP sessions."
+          }
+        >
+          <div className="flex gap-2">
+            <input
+              type="password"
+              autoComplete="off"
+              value={composioApiKey}
+              onChange={(event) => setComposioApiKey(event.target.value)}
+              placeholder={settings.hasComposioApiKey ? "Saved" : "ak_..."}
+              className="field min-w-0 flex-1 font-mono"
+            />
+            <button
+              type="button"
+              disabled={composioTesting}
+              onClick={() => void testComposio()}
+              className="button-secondary shrink-0 px-3 py-1.5 text-xs"
+            >
+              {composioTesting ? "Testing…" : "Test connection"}
+            </button>
+          </div>
+        </Field>
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 flex-1 text-xs" role="status">
+            {composioTestResult && (
+              <span className={composioTestResult.ok ? "text-success" : "text-error"}>
+                {composioTestResult.message}
+              </span>
+            )}
+          </div>
+          {settings.hasComposioApiKey && (
+            <button
+              type="button"
+              onClick={() => void saveSettings({ composioApiKey: null })}
+              className="text-xs text-muted hover:text-error"
+            >
+              Remove saved key
+            </button>
+          )}
+        </div>
+      </fieldset>
 
       <div className="flex items-center gap-3 border-t border-border pt-4">
         <div className="min-w-0 flex-1 text-xs" role="status">

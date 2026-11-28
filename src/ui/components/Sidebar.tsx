@@ -384,12 +384,14 @@ export function Sidebar() {
   const openArchived = useAppStore((state) => state.openArchived);
   const openSkills = useAppStore((state) => state.openSkills);
   const openFiles = useAppStore((state) => state.openFiles);
+  const openConnectors = useAppStore((state) => state.openConnectors);
   const schedulesOpen = useAppStore((state) => state.view === "schedules");
   const openSettings = useAppStore((state) => state.openSettings);
   const memoryOpen = useAppStore((state) => state.view === "memory");
   const archivedOpen = useAppStore((state) => state.view === "archived");
   const skillsOpen = useAppStore((state) => state.view === "skills");
   const filesOpen = useAppStore((state) => state.view === "files");
+  const connectorsOpen = useAppStore((state) => state.view === "connectors");
   const [renaming, setRenaming] = useState<ConversationSummary | null>(null);
   const [resuming, setResuming] = useState<ConversationSummary | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -516,9 +518,10 @@ export function Sidebar() {
             </button>
             <button
               type="button"
-              disabled
-              title="Connectors is not available yet"
-              className={navRowDisabled}
+              disabled={!agentId}
+              onClick={openConnectors}
+              aria-pressed={connectorsOpen}
+              className={`${navRowBase} disabled:cursor-not-allowed disabled:opacity-50 ${connectorsOpen ? "bg-ink-900/8 text-ink-900" : "text-ink-800 hover:bg-ink-900/5"}`}
             >
               <PlugIcon className="h-4 w-4 shrink-0" />
               Connectors

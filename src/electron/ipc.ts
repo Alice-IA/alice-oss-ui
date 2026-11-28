@@ -7,6 +7,7 @@ import {
   deleteAgent,
   getAgent,
   getConnection,
+  getConversationSystem,
   listAgents,
   listArchivedConversations,
   listConversations,
@@ -44,6 +45,23 @@ import {
 import { getAllConversationEnvs, getConversationEnv, listComputers, setConversationEnv } from "./libs/env.js";
 import { agentRailStatus } from "./libs/agent-status.js";
 import { listMonitors } from "./libs/monitors.js";
+import {
+  attachComposioToAgent,
+  cancelComposioConnect,
+  connectComposioToolkit,
+  getComposioSessionState,
+  listComposioConnectedAccounts,
+  listComposioToolkits,
+  setComposioMasterEnabled,
+  testComposioConnection,
+  toggleComposioToolkit,
+} from "./libs/composio.js";
+import {
+  buildCustomMcpEntry,
+  getLettaSettingsPath,
+  readAgentMcpServers,
+  writeAgentMcpServer,
+} from "./libs/letta-settings.js";
 import { intakeFiles, intakeImageBuffers } from "./libs/attachments.js";
 import { deleteSchedule, listSchedules, pauseSchedule, resumeSchedule, schedulesByConversation, triggerSchedule } from "./libs/schedules.js";
 import {
@@ -66,8 +84,11 @@ import {
   stopRemoteEnv,
 } from "./libs/remote-env.js";
 import {
+  cancelSkillInstall,
   deleteSkill,
   getAvailableSkills,
+  installSkillFromGitHub,
+  listSkillCollection,
   listSkills,
   skillDisable,
   skillEnable,
@@ -83,7 +104,25 @@ type Handlers = {
   ) => ReturnType<AppRequests[K]> | Promise<ReturnType<AppRequests[K]>>;
 };
 
+const agentNames = new Map<string, string>();
+const conversationAgents = new Map<string, string>();
+
+function cacheAgent(agent: { id?: string; name?: string } | null | undefined): void {
+  if (agent?.id && agent?.name) agentNames.set(agent.id, agent.name);
+}
+
+function cacheConversation(conv: { id?: string; agentId?: string } | null | undefined): void {
+  if (conv?.id && conv?.agentId) conversationAgents.set(conv.id, conv.agentId);
+}
+
 export function broadcast(event: AppEvent): void {
+  if (event.type === "turn.started" && event.agentId) {
+    conversationAgents.set(event.conversationId, event.agentId);
+  } else if (event.type === "approval.requested" && event.agentId) {
+    conversationAgents.set(event.conversationId, event.agentId);
+  } else if (event.type === "conversation.updated") {
+    cacheConversation(event.conversation);
+  }
   for (const window of BrowserWindow.getAllWindows()) {
     if (!window.isDestroyed()) window.webContents.send("app:event", event);
   }
@@ -104,10 +143,11 @@ function showOsNotification(event: AppEvent): void {
       const title = `Approval needed: ${event.request.toolName}`;
       new Notification({ title, body: "The agent is waiting for your decision." }).show();
     } else if (event.type === "turn.finished") {
-      const chatTitle = event.conversationId; // titles live renderer-side; id suffices
+      const agentId = conversationAgents.get(event.conversationId);
+      const agentName = agentId ? agentNames.get(agentId) : undefined;
       new Notification({
-        title: "Response ready",
-        body: `A turn finished (${chatTitle.slice(0, 18)})…`,
+        title: agentName || "Alice",
+        body: "Response ready",
       }).show();
     }
   } catch {
@@ -123,6 +163,21 @@ const handlers: Handlers = {
   setConversationEnv: (input) => setConversationEnv(input.conversationId, input.selector),
   agentRailStatus: (input) => agentRailStatus(input.agentId),
   listMonitors: (input) => listMonitors(input.conversationId),
+  getConversationSystem: (conversationId) => getConversationSystem(conversationId),
+  testComposioConnection: (input) => testComposioConnection(input?.apiKey),
+  listComposioToolkits: (input) => listComposioToolkits(input),
+  listComposioConnectedAccounts: (agentId) => listComposioConnectedAccounts(agentId),
+  getComposioSessionState: (agentId) => getComposioSessionState(agentId),
+  toggleComposioToolkit: (input) =>
+    toggleComposioToolkit(input.agentId, input.toolkitSlug, input.enabled),
+  setComposioMasterEnabled: (input) => setComposioMasterEnabled(input.agentId, input.enabled),
+  connectComposioToolkit: (input) =>
+    connectComposioToolkit(input.agentId, input.toolkitSlug, input.toolkit),
+  cancelComposioConnect: (agentId) => cancelComposioConnect(agentId),
+  attachComposioToAgent: (agentId) => attachComposioToAgent(agentId),
+  listAgentMcpServers: (agentId) => readAgentMcpServers(agentId),
+  addCustomMcpServer: (input) =>
+    writeAgentMcpServer(input.agentId, buildCustomMcpEntry(input.server), getLettaSettingsPath()),
   getAgentLayout: () => ({ order: load().agentOrder ?? [], pinned: load().pinnedAgents ?? [] }),
   setAgentLayout: (input) => {
     save({ ...load(), agentOrder: input.order, pinnedAgents: input.pinned });
@@ -247,10 +302,26 @@ const handlers: Handlers = {
   },
   getConnection,
   reconnect,
-  listAgents,
-  createAgent,
-  getAgent,
-  updateAgent,
+  listAgents: async () => {
+    const agents = await listAgents();
+    for (const agent of agents) cacheAgent(agent);
+    return agents;
+  },
+  createAgent: async (input) => {
+    const agent = await createAgent(input);
+    cacheAgent(agent);
+    return agent;
+  },
+  getAgent: async (agentId) => {
+    const agent = await getAgent(agentId);
+    cacheAgent(agent);
+    return agent;
+  },
+  updateAgent: async (agentId, update) => {
+    const agent = await updateAgent(agentId, update);
+    cacheAgent(agent);
+    return agent;
+  },
   deleteAgent,
   listModels,
   listProviders,
@@ -264,6 +335,12 @@ const handlers: Handlers = {
   readMemoryFileAt,
   listSkills,
   deleteSkill,
+  listSkillCollection: (forceRefresh) => listSkillCollection(forceRefresh),
+  installSkillFromGitHub: (input) =>
+    installSkillFromGitHub(input, (progress) =>
+      broadcast({ type: "skills.install_progress", ...progress }),
+    ),
+  cancelSkillInstall,
   getAvailableSkills,
   syncDeviceStatus: (input) => syncDeviceStatus(input),
   skillEnable: (skillPath) => skillEnable(skillPath),
@@ -271,8 +348,16 @@ const handlers: Handlers = {
   listDirectory: (path, options) => listDirectory(path, options),
   readTextFile: (path) => readTextFile(path),
   readBinaryFile: (path) => readBinaryFile(path),
-  listConversations,
-  listConversationsFirstPage,
+  listConversations: async (agentId) => {
+    const convs = await listConversations(agentId);
+    for (const conv of convs) cacheConversation(conv);
+    return convs;
+  },
+  listConversationsFirstPage: async (input) => {
+    const convs = await listConversationsFirstPage(input);
+    for (const conv of convs) cacheConversation(conv);
+    return convs;
+  },
   listArchivedConversations,
   loadHistory,
   renameConversation,

@@ -19,6 +19,14 @@ export type StoredSettings = {
   apiBaseUrl?: string;
   apiKey?: string;
   serverToken?: string;
+  /** App-wide encrypted Composio project API key. Never duplicated per agent. */
+  composioApiKey?: string;
+  /** Agent id -> persistent Composio Tool Router session id. */
+  composioSessions?: Record<string, string>;
+  /** Toolkit slug -> Composio auth_config id (app-wide, shared across agents). */
+  composioAuthConfigs?: Record<string, string>;
+  /** Agent id -> enabled Composio toolkit slugs for that agent's session. */
+  composioEnabledToolkits?: Record<string, string[]>;
   permissionMode?: PermissionMode;
   agentIds?: Partial<Record<BackendKind, string>>;
   recentCwds?: string[];
@@ -244,6 +252,7 @@ export function getSettings(): AppSettings {
     apiBaseUrl: config.apiBaseUrl,
     hasApiKey: config.apiKey.length > 0,
     hasServerToken: config.serverToken.length > 0,
+    hasComposioApiKey: getComposioApiKey().length > 0,
     permissionMode: stored.permissionMode ?? "standard",
     agentId: stored.agentIds?.[config.backend] ?? null,
     lastConversationByAgent: stored.lastConversationByAgent ?? {},
@@ -265,6 +274,11 @@ export function updateSettings(update: SettingsUpdate): { connectionChanged: boo
   }
   if (update.serverToken !== undefined) {
     next.serverToken = update.serverToken ? encodeSecret(update.serverToken.trim()) : undefined;
+  }
+  if (update.composioApiKey !== undefined) {
+    next.composioApiKey = update.composioApiKey
+      ? encodeSecret(update.composioApiKey.trim())
+      : undefined;
   }
   if (update.permissionMode && PERMISSION_MODES.includes(update.permissionMode)) {
     next.permissionMode = update.permissionMode;
@@ -310,6 +324,51 @@ export function rememberCwd(conversationId: string, cwd: string): void {
   const entries = Object.entries({ ...stored.conversationCwds, [conversationId]: cwd });
   const conversationCwds = Object.fromEntries(entries.slice(-MAX_CONVERSATION_CWDS));
   save({ ...stored, recentCwds, conversationCwds });
+}
+
+export function getComposioApiKey(): string {
+  const stored = load();
+  return decodeSecret(stored.composioApiKey) || env("COMPOSIO_API_KEY");
+}
+
+export function getComposioSessionId(agentId: string): string | null {
+  return load().composioSessions?.[agentId] ?? null;
+}
+
+export function setComposioSessionId(agentId: string, sessionId: string | null): void {
+  const stored = load();
+  const composioSessions = { ...stored.composioSessions };
+  if (sessionId) composioSessions[agentId] = sessionId;
+  else delete composioSessions[agentId];
+  save({ ...stored, composioSessions });
+}
+
+export function getComposioAuthConfigId(toolkitSlug: string): string | null {
+  return load().composioAuthConfigs?.[toolkitSlug] ?? null;
+}
+
+export function setComposioAuthConfigId(toolkitSlug: string, authConfigId: string | null): void {
+  const stored = load();
+  const composioAuthConfigs = { ...stored.composioAuthConfigs };
+  if (authConfigId) composioAuthConfigs[toolkitSlug] = authConfigId;
+  else delete composioAuthConfigs[toolkitSlug];
+  save({ ...stored, composioAuthConfigs });
+}
+
+export function getComposioEnabledToolkits(agentId: string): string[] | null {
+  const list = load().composioEnabledToolkits?.[agentId];
+  return Array.isArray(list) ? list : null;
+}
+
+export function setComposioEnabledToolkits(agentId: string, toolkits: string[] | null): void {
+  const stored = load();
+  const composioEnabledToolkits = { ...stored.composioEnabledToolkits };
+  if (toolkits) {
+    composioEnabledToolkits[agentId] = [...new Set(toolkits.map((t) => t.trim()).filter(Boolean))];
+  } else {
+    delete composioEnabledToolkits[agentId];
+  }
+  save({ ...stored, composioEnabledToolkits });
 }
 
 export function forgetConversation(conversationId: string): void {

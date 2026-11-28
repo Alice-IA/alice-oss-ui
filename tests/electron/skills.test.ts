@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type MessageHandler = (message: Record<string, unknown>) => void;
 
@@ -10,6 +10,7 @@ const requestRaw = vi.fn();
 const closeMock = vi.fn(async () => undefined);
 const listMemoryMock = vi.fn();
 const readMemoryFileMock = vi.fn();
+const writeMemoryFileMock = vi.fn();
 const deleteMemoryFileMock = vi.fn();
 
 vi.mock("@letta-ai/letta-code/app-server-client", () => ({
@@ -35,6 +36,7 @@ vi.mock("@letta-ai/letta-code/app-server-client", () => ({
 vi.mock("../../src/electron/libs/memory", () => ({
   listMemory: listMemoryMock,
   readMemoryFile: readMemoryFileMock,
+  writeMemoryFile: writeMemoryFileMock,
   deleteMemoryFile: deleteMemoryFileMock,
 }));
 
@@ -45,6 +47,18 @@ function emitServerMessage(message: Record<string, unknown>) {
   for (const handler of messageHandlers) {
     handler(message);
   }
+}
+
+function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json", ...headers },
+  });
+}
+
+function bytesResponse(content: string | Uint8Array, status = 200): Response {
+  const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content;
+  return new Response(Buffer.from(bytes), { status });
 }
 
 describe("skills path filter and frontmatter parsing", () => {
@@ -84,16 +98,88 @@ describe("skills path filter and frontmatter parsing", () => {
       body: withoutFm,
     });
   });
+
+  it("extracts needsSetup only when explicitly declared in frontmatter", () => {
+    const withSetup = "---\nname: calendar\ndescription: Calendar\nneeds_setup: true\n---\n\nBody";
+    expect(skills.parseSkillFrontmatter(withSetup, "calendar")).toEqual({
+      name: "calendar",
+      description: "Calendar",
+      body: "Body",
+      needsSetup: true,
+    });
+  });
+
+  it("derives safe MemFS skill folder names from frontmatter name with folder fallback", () => {
+    expect(skills.deriveSkillFolderName("pdf-tools", "pdf")).toBe("pdf-tools");
+    expect(skills.deriveSkillFolderName("Letta Conversations API", "conversations")).toBe(
+      "letta-conversations-api",
+    );
+    expect(skills.deriveSkillFolderName("", "my-skill")).toBe("my-skill");
+    expect(skills.deriveSkillFolderName("..", "safe-folder")).toBe("safe-folder");
+  });
+});
+
+describe("GitHub URL parsing", () => {
+  it("parses tree form, bare repo URLs, and branches with slashes", () => {
+    expect(
+      skills.parseGitHubSkillUrl("https://github.com/letta-ai/skills/tree/main/tools/pdf"),
+    ).toEqual({
+      kind: "tree",
+      owner: "letta-ai",
+      repo: "skills",
+      treeSegments: ["main", "tools", "pdf"],
+    });
+
+    expect(skills.parseGitHubSkillUrl("https://github.com/owner/my-skill")).toEqual({
+      kind: "repo",
+      owner: "owner",
+      repo: "my-skill",
+    });
+
+    expect(skills.parseGitHubSkillUrl("https://github.com/owner/my-skill.git/")).toEqual({
+      kind: "repo",
+      owner: "owner",
+      repo: "my-skill",
+    });
+
+    expect(
+      skills.parseGitHubSkillUrl(
+        "https://github.com/owner/repo/tree/feature/nested-branch/skills/demo",
+      ),
+    ).toEqual({
+      kind: "tree",
+      owner: "owner",
+      repo: "repo",
+      treeSegments: ["feature", "nested-branch", "skills", "demo"],
+    });
+  });
+
+  it("rejects non-plain https://github.com URLs and non-tree links", () => {
+    for (const bad of [
+      "",
+      "http://github.com/owner/repo",
+      "https://gitlab.com/owner/repo",
+      "https://raw.githubusercontent.com/owner/repo/main/SKILL.md",
+      "git@github.com:owner/repo.git",
+      "https://github.com/owner/repo/blob/main/SKILL.md",
+      "https://github.com/owner/repo/tree/main?tab=readme",
+      "https://github.com/owner",
+      "https://github.com/owner/repo/tree/main/../secret",
+    ]) {
+      expect(() => skills.parseGitHubSkillUrl(bad)).toThrow();
+    }
+  });
 });
 
 describe("MemFS listSkills and deleteSkill", () => {
   beforeEach(() => {
     listMemoryMock.mockReset();
     readMemoryFileMock.mockReset();
+    writeMemoryFileMock.mockReset();
     deleteMemoryFileMock.mockReset();
   });
 
-  it("lists skills from agent memory using listMemory + readMemoryFile", async () => {
+  it("lists skills from agent memory using listMemory + readMemoryFile with file counts", async () => {
     listMemoryMock.mockResolvedValue({
       enabled: true,
       files: [
@@ -112,12 +198,13 @@ describe("MemFS listSkills and deleteSkill", () => {
 
     const result = await skills.listSkills("agent-1");
     expect(result).toEqual([
-      { name: "pdf", description: "Read PDFs", path: "skills/pdf/SKILL.md", size: 240 },
+      { name: "pdf", description: "Read PDFs", path: "skills/pdf/SKILL.md", size: 240, fileCount: 1 },
       {
         name: "weather",
         description: "Get local weather forecasts.",
         path: "skills/weather/SKILL.md",
         size: 120,
+        fileCount: 2,
       },
     ]);
   });
@@ -135,8 +222,249 @@ describe("MemFS listSkills and deleteSkill", () => {
     await skills.deleteSkill("agent-1", "skills/weather/SKILL.md");
 
     expect(deleteMemoryFileMock).toHaveBeenCalledTimes(2);
-    expect(deleteMemoryFileMock).toHaveBeenCalledWith("agent-1", "skills/weather/SKILL.md");
     expect(deleteMemoryFileMock).toHaveBeenCalledWith("agent-1", "skills/weather/helper.sh");
+    expect(deleteMemoryFileMock).toHaveBeenCalledWith("agent-1", "skills/weather/SKILL.md");
+  });
+});
+
+describe("GitHub installer and live collection", () => {
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    listMemoryMock.mockReset();
+    readMemoryFileMock.mockReset();
+    writeMemoryFileMock.mockReset();
+    deleteMemoryFileMock.mockReset();
+    skills.resetSkillCollectionCache();
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it("resolves a branch containing slashes, preserves references/ and LICENSE, and extracts frontmatter name", async () => {
+    listMemoryMock.mockResolvedValue({ enabled: true, files: [] });
+    writeMemoryFileMock.mockResolvedValue(undefined);
+
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      const url = String(input);
+      // Longest prefix fails (feature/v2/skills/demo as branch), shorter prefix (feature/v2) resolves
+      if (url === "https://api.github.com/repos/acme/repo/contents?ref=feature%2Fv2%2Fskills%2Fdemo") {
+        return jsonResponse({ message: "Not Found" }, 404);
+      }
+      if (url === "https://api.github.com/repos/acme/repo/contents/demo?ref=feature%2Fv2%2Fskills") {
+        return jsonResponse({ message: "Not Found" }, 404);
+      }
+      if (url === "https://api.github.com/repos/acme/repo/contents/skills/demo?ref=feature%2Fv2") {
+        return jsonResponse([
+          {
+            name: "SKILL.md",
+            path: "skills/demo/SKILL.md",
+            type: "file",
+            size: 64,
+            download_url: "https://raw.githubusercontent.com/acme/repo/feature/v2/skills/demo/SKILL.md",
+          },
+          {
+            name: "LICENSE",
+            path: "skills/demo/LICENSE",
+            type: "file",
+            size: 32,
+            download_url: "https://raw.githubusercontent.com/acme/repo/feature/v2/skills/demo/LICENSE",
+          },
+          {
+            name: "references",
+            path: "skills/demo/references",
+            type: "dir",
+          },
+        ]);
+      }
+      if (
+        url ===
+        "https://api.github.com/repos/acme/repo/contents/skills/demo/references?ref=feature%2Fv2"
+      ) {
+        return jsonResponse([
+          {
+            name: "guide.md",
+            path: "skills/demo/references/guide.md",
+            type: "file",
+            size: 20,
+            download_url:
+              "https://raw.githubusercontent.com/acme/repo/feature/v2/skills/demo/references/guide.md",
+          },
+        ]);
+      }
+      if (url.endsWith("/SKILL.md")) {
+        return bytesResponse("---\nname: demo-custom\ndescription: Demo skill\n---\n\n# Demo");
+      }
+      if (url.endsWith("/LICENSE")) {
+        return bytesResponse("MIT License");
+      }
+      if (url.endsWith("/guide.md")) {
+        return bytesResponse("# Reference guide");
+      }
+      return jsonResponse({ message: "Unexpected URL: " + url }, 404);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const progressUpdates: Array<{ completed: number; total: number }> = [];
+    const result = await skills.installSkillFromGitHub(
+      {
+        agentId: "agent-1",
+        url: "https://github.com/acme/repo/tree/feature/v2/skills/demo",
+        installId: "inst-1",
+      },
+      (p) => progressUpdates.push({ completed: p.completed, total: p.total }),
+    );
+
+    expect(result).toEqual({
+      status: "installed",
+      skillName: "demo-custom",
+      folder: "demo-custom",
+      fileCount: 3,
+    });
+    expect(writeMemoryFileMock).toHaveBeenCalledWith(
+      "agent-1",
+      "skills/demo-custom/SKILL.md",
+      "---\nname: demo-custom\ndescription: Demo skill\n---\n\n# Demo",
+      { encoding: "utf8" },
+    );
+    expect(writeMemoryFileMock).toHaveBeenCalledWith(
+      "agent-1",
+      "skills/demo-custom/LICENSE",
+      "MIT License",
+      { encoding: "utf8" },
+    );
+    expect(writeMemoryFileMock).toHaveBeenCalledWith(
+      "agent-1",
+      "skills/demo-custom/references/guide.md",
+      "# Reference guide",
+      { encoding: "utf8" },
+    );
+    expect(progressUpdates.at(-1)).toEqual({ completed: 3, total: 3 });
+  });
+
+  it("refuses to install when SKILL.md is missing at the folder root", async () => {
+    globalThis.fetch = vi.fn(async (input: string | URL) => {
+      const url = String(input);
+      if (url === "https://api.github.com/repos/acme/repo") {
+        return jsonResponse({ default_branch: "main" });
+      }
+      return jsonResponse([{ name: "README.md", path: "README.md", type: "file", size: 12 }]);
+    }) as unknown as typeof fetch;
+
+    await expect(
+      skills.installSkillFromGitHub({
+        agentId: "agent-1",
+        url: "https://github.com/acme/repo",
+        installId: "inst-missing",
+      }),
+    ).rejects.toThrow("SKILL.md");
+    expect(writeMemoryFileMock).not.toHaveBeenCalled();
+  });
+
+  it("returns conflict instead of silently overwriting an existing skill, and replaces when overwrite=true", async () => {
+    listMemoryMock.mockResolvedValue({
+      enabled: true,
+      files: [
+        {
+          path: "skills/pdf-tools/SKILL.md",
+          system: false,
+          description: null,
+          content: "",
+          size: 50,
+          kind: "markdown",
+        },
+      ],
+    });
+    readMemoryFileMock.mockResolvedValue("---\nname: pdf-tools\ndescription: Old\n---\n\nOld");
+    writeMemoryFileMock.mockResolvedValue(undefined);
+    deleteMemoryFileMock.mockResolvedValue(undefined);
+
+    globalThis.fetch = vi.fn(async (input: string | URL) => {
+      const url = String(input);
+      if (url === "https://api.github.com/repos/acme/repo/contents/pdf?ref=main") {
+        return jsonResponse([
+          {
+            name: "SKILL.md",
+            path: "pdf/SKILL.md",
+            type: "file",
+            size: 40,
+            download_url: "https://raw.githubusercontent.com/acme/repo/main/pdf/SKILL.md",
+          },
+        ]);
+      }
+      if (url.startsWith("https://api.github.com/")) {
+        return jsonResponse({ message: "Not Found" }, 404);
+      }
+      return bytesResponse("---\nname: pdf-tools\ndescription: New\n---\n\nNew");
+    }) as unknown as typeof fetch;
+
+    const conflictResult = await skills.installSkillFromGitHub({
+      agentId: "agent-1",
+      url: "https://github.com/acme/repo/tree/main/pdf",
+      installId: "inst-conflict",
+    });
+
+    expect(conflictResult).toEqual({
+      status: "conflict",
+      skillName: "pdf-tools",
+      folder: "pdf-tools",
+      existingPath: "skills/pdf-tools/SKILL.md",
+    });
+    expect(writeMemoryFileMock).not.toHaveBeenCalled();
+
+    const overwriteResult = await skills.installSkillFromGitHub({
+      agentId: "agent-1",
+      url: "https://github.com/acme/repo/tree/main/pdf",
+      installId: "inst-overwrite",
+      overwrite: true,
+    });
+
+    expect(overwriteResult).toEqual({
+      status: "installed",
+      skillName: "pdf-tools",
+      folder: "pdf-tools",
+      fileCount: 1,
+    });
+    expect(deleteMemoryFileMock).toHaveBeenCalledWith("agent-1", "skills/pdf-tools/SKILL.md");
+    expect(writeMemoryFileMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("loads the live collection from GitHub and preserves cache when a subsequent refresh fails", async () => {
+    let shouldFail = false;
+    globalThis.fetch = vi.fn(async (input: string | URL) => {
+      if (shouldFail) throw new Error("Network offline");
+      const url = String(input);
+      if (url.includes("/git/trees/main")) {
+        return jsonResponse({
+          truncated: false,
+          tree: [
+            { path: "tools/pdf/SKILL.md", type: "blob", size: 100 },
+            { path: "tools/pdf/LICENSE", type: "blob", size: 50 },
+            { path: "letta/conversations/SKILL.md", type: "blob", size: 120 },
+          ],
+        });
+      }
+      if (url.endsWith("tools/pdf/SKILL.md")) {
+        return bytesResponse("---\nname: pdf\ndescription: Read PDFs\n---\n\nBody");
+      }
+      return bytesResponse(
+        "---\nname: Letta Conversations API\ndescription: Manage threads\n---\n\nBody",
+      );
+    }) as unknown as typeof fetch;
+
+    const first = await skills.listSkillCollection(true);
+    expect(first.error).toBeNull();
+    expect(first.items).toHaveLength(2);
+    expect(first.items.map((item) => [item.name, item.fileCount])).toEqual([
+      ["Letta Conversations API", 1],
+      ["pdf", 2],
+    ]);
+
+    shouldFail = true;
+    const second = await skills.listSkillCollection(true);
+    expect(second.error).toContain("Network offline");
+    expect(second.items).toHaveLength(2);
   });
 });
 
