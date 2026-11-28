@@ -53,6 +53,8 @@ export type StoredSettings = {
   /** Custom registration name for the app-spawned letta remote (default: hostname). */
   remoteEnvName?: string;
   savedConnections?: SavedConnection[];
+  /** Local metadata for schedules created as heartbeats (server cron_add has no kind field). */
+  scheduleKinds?: Record<string, { kind: "heartbeat" }>;
 };
 
 export type ConnectionConfig = {
@@ -377,4 +379,23 @@ export function forgetConversation(conversationId: string): void {
   const conversationCwds = { ...stored.conversationCwds };
   delete conversationCwds[conversationId];
   save({ ...stored, conversationCwds });
+}
+
+export function getScheduleKinds(): Record<string, { kind: "heartbeat" }> {
+  return { ...(load().scheduleKinds ?? {}) };
+}
+
+export function setScheduleKind(
+  taskId: string,
+  entry: { kind: "heartbeat" } | null,
+): Record<string, { kind: "heartbeat" }> {
+  const stored = load();
+  const next = { ...(stored.scheduleKinds ?? {}) };
+  if (entry) {
+    next[taskId] = entry;
+  } else {
+    delete next[taskId];
+  }
+  save({ ...stored, scheduleKinds: next });
+  return next;
 }

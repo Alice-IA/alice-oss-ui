@@ -15,6 +15,7 @@ import type { ChatRow } from "../types.js";
  */
 
 const MAX_TOOL_OUTPUT_CHARS = 20_000;
+const HEARTBEAT_OK_TOKEN = "HEARTBEAT_OK";
 
 /**
  * Letta injects environment context into user messages as `<system-reminder>`
@@ -100,6 +101,13 @@ export function projectHistory(messages: readonly LettaConversationMessage[]): C
           : row,
       );
     } else if (row.text) {
+      const hasAttachments =
+        "attachments" in source &&
+        Array.isArray((source as { attachments?: unknown[] }).attachments) &&
+        (source as { attachments: unknown[] }).attachments.length > 0;
+      if (row.kind === "assistant" && !hasAttachments && row.text.trim() === HEARTBEAT_OK_TOKEN) {
+        continue;
+      }
       projected.push(row);
     }
   }

@@ -63,7 +63,18 @@ import {
   writeAgentMcpServer,
 } from "./libs/letta-settings.js";
 import { intakeFiles, intakeImageBuffers } from "./libs/attachments.js";
-import { deleteSchedule, listSchedules, pauseSchedule, resumeSchedule, schedulesByConversation, triggerSchedule } from "./libs/schedules.js";
+import {
+  createSchedule,
+  createScheduleConversation,
+  deleteSchedule,
+  listScheduleRuns,
+  listSchedules,
+  pauseSchedule,
+  resumeSchedule,
+  schedulesByConversation,
+  triggerSchedule,
+  updateSchedule,
+} from "./libs/schedules.js";
 import {
   clearBrowseCache,
   getDefaultDirectory,
@@ -368,6 +379,11 @@ const handlers: Handlers = {
   respondApproval,
   schedulesByConversation: (input) => schedulesByConversation(input.agentId),
   listSchedules: (input) => listSchedules(input.agentId),
+  createSchedule: (input) => createSchedule(input),
+  listScheduleRuns: (input) =>
+    listScheduleRuns(input.taskId, { limit: input.limit, offset: input.offset }),
+  updateSchedule: (input) => updateSchedule(input),
+  createScheduleConversation: (input) => createScheduleConversation(input),
   pauseSchedule: (input) => pauseSchedule(input.taskId),
   resumeSchedule: (input) => resumeSchedule(input.taskId),
   deleteSchedule: (input) => deleteSchedule(input.taskId),

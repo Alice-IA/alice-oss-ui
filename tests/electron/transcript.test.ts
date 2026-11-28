@@ -127,6 +127,34 @@ describe("projectHistory", () => {
     );
     expect(rows).toEqual([]);
   });
+
+  it("drops assistant messages whose trimmed text is exactly HEARTBEAT_OK", () => {
+    const rows = projectHistory(
+      page(
+        { message_type: "assistant_message", content: "  HEARTBEAT_OK\n" },
+        {
+          message_type: "approval_request_message",
+          tool_call: { tool_call_id: "t1", name: "Bash", arguments: '{"command":"ls"}' },
+        },
+        { message_type: "tool_return_message", tool_call_id: "t1", tool_return: "ok", status: "success" },
+      ),
+    );
+    expect(rows.map((r) => r.kind)).toEqual(["tool_call"]);
+  });
+
+  it("keeps messages that contain HEARTBEAT_OK mid-sentence untouched", () => {
+    const rows = projectHistory(
+      page({
+        message_type: "assistant_message",
+        content: "All checks passed; HEARTBEAT_OK is only used when silent.",
+      }),
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      kind: "assistant",
+      text: "All checks passed; HEARTBEAT_OK is only used when silent.",
+    });
+  });
 });
 
 describe("mergeHistory", () => {

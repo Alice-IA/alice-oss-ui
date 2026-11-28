@@ -222,6 +222,7 @@ type AppState = {
   providers: ProviderSummary[] | null;
   /** What the main area shows for the selected agent. */
   view: "chat" | "memory" | "schedules" | "archived" | "skills" | "files" | "connectors";
+  schedulesFromChat: boolean;
   memory: MemoryState | null;
   filesByRoot: Record<string, FilesRootState>;
   installedSkills: InstalledSkill[];
@@ -295,6 +296,7 @@ type AppState = {
   disconnectProvider: (input: { providerId: string; providerName?: string }) => Promise<void>;
   openMemory: () => void;
   openSchedules: () => void;
+  refreshMonitorSchedules: () => Promise<void>;
   openArchived: () => void;
   openSkills: () => void;
   openFiles: () => void;
@@ -427,6 +429,7 @@ const CLEARED = {
   remoteAuth: { status: "idle" },
   providers: null,
   view: "chat",
+  schedulesFromChat: false,
   memory: null,
   filesByRoot: {},
   installedSkills: [],
@@ -1121,7 +1124,21 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   openSchedules: () => {
-    set({ view: "schedules" });
+    set((state) => ({
+      view: "schedules",
+      schedulesFromChat: state.view === "chat" && state.activeId !== null,
+    }));
+  },
+
+  refreshMonitorSchedules: async () => {
+    const agentId = get().agentId;
+    if (!agentId) return;
+    try {
+      const monitorSchedules = await api.schedulesByConversation({ agentId });
+      if (get().agentId === agentId) set({ monitorSchedules });
+    } catch {
+      // Ignore transient failures when refreshing sidebar schedule badges.
+    }
   },
 
   openArchived: () => {

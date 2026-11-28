@@ -482,6 +482,10 @@ export type AppRequests = {
   clearBrowseCache(): void;
   schedulesByConversation(input: { agentId: string }): Record<string, Array<{ id: string; name: string; status?: string }>>;
   listSchedules(input: { agentId: string }): Promise<import("./libs/schedules.js").CronTask[]>;
+  createSchedule(input: import("./libs/schedules.js").CreateScheduleInput): Promise<import("./libs/schedules.js").CronTask>;
+  listScheduleRuns(input: { taskId: string; limit?: number; offset?: number }): Promise<import("./libs/schedules.js").CronRunLogPage>;
+  updateSchedule(input: import("./libs/schedules.js").UpdateScheduleInput): Promise<import("./libs/schedules.js").CronTask>;
+  createScheduleConversation(input: { agentId: string; title: string }): Promise<{ id: string; title: string }>;
   pauseSchedule(input: { taskId: string }): Promise<void>;
   resumeSchedule(input: { taskId: string }): Promise<void>;
   deleteSchedule(input: { taskId: string }): Promise<void>;
