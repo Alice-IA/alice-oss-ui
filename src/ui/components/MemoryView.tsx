@@ -3,7 +3,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { relativeTime } from "../lib/format";
 import { directoryOf, fileName, isIndexFile, withHeader } from "../lib/memory";
 import MDContent from "../render/markdown";
-import { useAppStore } from "../store";
+import { cloudOnlyMessage, selectIsCloudOnly, useAppStore } from "../store";
 import type { MemoryCommit, MemoryFile } from "../types";
 import { HistoryIcon, PlusIcon, RefreshIcon, Spinner } from "./icons";
 
@@ -151,6 +151,7 @@ function History({
 
 export function MemoryView() {
   const agent = useAppStore((state) => state.agents.find((item) => item.id === state.agentId));
+  const isCloudOnly = useAppStore(selectIsCloudOnly);
   const memory = useAppStore((state) => state.memory);
   const loadMemory = useAppStore((state) => state.loadMemory);
   const saveMemoryFile = useAppStore((state) => state.saveMemoryFile);
@@ -334,7 +335,12 @@ export function MemoryView() {
         </div>
 
         <div className="flex min-w-0 flex-1 flex-col">
-          {memory?.error ? (
+          {isCloudOnly ? (
+            <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
+              <h2 className="text-lg font-semibold text-ink-900">App server required</h2>
+              <p className="mt-2 max-w-md text-sm text-muted">{cloudOnlyMessage("Memory")}</p>
+            </div>
+          ) : memory?.error ? (
             <div className="p-6 text-sm text-error" role="alert">
               {memory.error}
             </div>

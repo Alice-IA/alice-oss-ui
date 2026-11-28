@@ -381,9 +381,13 @@ export function Sidebar() {
   const openChat = useAppStore((state) => state.openChat);
   const openMemory = useAppStore((state) => state.openMemory);
   const openSchedules = useAppStore((state) => state.openSchedules);
+  const openArchived = useAppStore((state) => state.openArchived);
+  const openSkills = useAppStore((state) => state.openSkills);
   const schedulesOpen = useAppStore((state) => state.view === "schedules");
   const openSettings = useAppStore((state) => state.openSettings);
   const memoryOpen = useAppStore((state) => state.view === "memory");
+  const archivedOpen = useAppStore((state) => state.view === "archived");
+  const skillsOpen = useAppStore((state) => state.view === "skills");
   const [renaming, setRenaming] = useState<ConversationSummary | null>(null);
   const [resuming, setResuming] = useState<ConversationSummary | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -456,9 +460,10 @@ export function Sidebar() {
         </button>
         <button
           type="button"
-          disabled
-          title="Skills is not available yet"
-          className={navRowDisabled}
+          disabled={!agentId}
+          onClick={openSkills}
+          aria-pressed={skillsOpen}
+          className={`${navRowBase} disabled:cursor-not-allowed disabled:opacity-50 ${skillsOpen ? "bg-ink-900/8 text-ink-900" : "text-ink-800 hover:bg-ink-900/5"}`}
         >
           <StarIcon className="h-4 w-4 shrink-0" />
           Skills
@@ -527,9 +532,10 @@ export function Sidebar() {
             </button>
             <button
               type="button"
-              disabled
-              title="Archived chats is not available yet"
-              className={navRowDisabled}
+              disabled={!agentId}
+              onClick={openArchived}
+              aria-pressed={archivedOpen}
+              className={`${navRowBase} disabled:cursor-not-allowed disabled:opacity-50 ${archivedOpen ? "bg-ink-900/8 text-ink-900" : "text-ink-800 hover:bg-ink-900/5"}`}
             >
               <HistoryIcon className="h-4 w-4 shrink-0" />
               Archived chats

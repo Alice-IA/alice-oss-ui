@@ -24,8 +24,8 @@ import type {
   SendMessageInput,
 } from "../types.js";
 import { startAppServer, type AppServerHandle } from "./app-server.js";
-import { adoptOrSpawn } from "./remote-env.js";
-import { serverBackend, setControlTarget } from "./control.js";
+import { adoptOrSpawn, onAdoptionChange, remoteAdoptionState } from "./remote-env.js";
+import { serverBackend, setControlTarget, type ControlTarget } from "./control.js";
 import {
   type ConnectionConfig,
   forgetConversation,
@@ -86,6 +86,8 @@ let client: LettaAgentClient | null = null;
 let server: AppServerHandle | null = null;
 let connecting: Promise<LettaAgentClient> | null = null;
 let connection: ConnectionState = { status: "connecting", backend: "local" };
+let activeTarget: ConnectionTarget | null = null;
+let stopAdoptionSync: (() => void) | null = null;
 
 const turns = new Map<string, Turn>();
 const conversations = new Map<string, ConversationSummary>();
@@ -188,6 +190,46 @@ export function selectConnectionTarget(
   }
 }
 
+export function remoteEnvControlUrl(
+  connectionId: string,
+  apiBaseUrl?: string,
+  apiKey?: string,
+): string {
+  const base = (apiBaseUrl?.trim() || "https://api.letta.com")
+    .replace(/^http(s?):\/\//i, "ws$1://")
+    .replace(/\/+$/, "");
+  const url = new URL(`${base}/v1/environments/${encodeURIComponent(connectionId)}/status/ws`);
+  url.searchParams.set("conversationId", "default");
+  url.searchParams.set("channel", "stream");
+  if (apiKey?.trim()) url.searchParams.set("token", apiKey.trim());
+  return url.toString();
+}
+
+export function selectControlTarget(
+  target: ConnectionTarget,
+  owned: Pick<AppServerHandle, "url"> | null,
+  adoption?: { kind: string; connectionId?: string } | null,
+): ControlTarget | null {
+  switch (target.kind) {
+    case "app-server":
+      return owned ? { url: owned.url } : null;
+    case "remote":
+      return {
+        url: target.serverUrl,
+        ...(target.serverToken ? { authToken: target.serverToken } : {}),
+      };
+    case "remote-env":
+      if (adoption && adoption.kind !== "none" && adoption.connectionId) {
+        return {
+          url: remoteEnvControlUrl(adoption.connectionId, target.apiBaseUrl, target.apiKey),
+        };
+      }
+      return null;
+    case "cloud-only":
+      return null;
+  }
+}
+
 async function connect(): Promise<LettaAgentClient> {
   const config = getConnectionConfig();
   setConnection({ status: "connecting", backend: config.backend });
@@ -196,6 +238,9 @@ async function connect(): Promise<LettaAgentClient> {
   let owned: AppServerHandle | null = null;
   const mode = load().executionMode ?? "local";
   const target = selectConnectionTarget(config, mode);
+  stopAdoptionSync?.();
+  stopAdoptionSync = null;
+  activeTarget = target;
   try {
     switch (target.kind) {
       case "remote":
@@ -214,6 +259,12 @@ async function connect(): Promise<LettaAgentClient> {
         });
         break;
       case "remote-env":
+        // Keep control target synced as adoption resolves or rotates between adopted/owned.
+        stopAdoptionSync = onAdoptionChange((adoption) => {
+          if (activeTarget === target) {
+            setControlTarget(selectControlTarget(target, null, adoption));
+          }
+        });
         // Adopt an existing online registration on this machine when present
         // (never kills it); otherwise spawn ours. Watch/replace runs inside.
         void adoptOrSpawn(cloudClientForAdoption(), {
@@ -247,16 +298,7 @@ async function connect(): Promise<LettaAgentClient> {
     // A cheap request that proves the server is reachable and authenticated.
     await next.agents.list({ limit: 1 });
 
-    setControlTarget(
-      owned
-        ? { url: owned.url }
-        : target.kind === "remote"
-          ? {
-              url: target.serverUrl,
-              ...(target.serverToken ? { authToken: target.serverToken } : {}),
-            }
-          : null,
-    );
+    setControlTarget(selectControlTarget(target, owned, remoteAdoptionState()));
     const providers = (await serverBackend()) === "local";
 
     owned?.onExit((reason) => {
@@ -270,6 +312,9 @@ async function connect(): Promise<LettaAgentClient> {
     setConnection({ status: "ready", backend: config.backend, detail: target.detail, providers });
     return next;
   } catch (error) {
+    activeTarget = null;
+    stopAdoptionSync?.();
+    stopAdoptionSync = null;
     setControlTarget(null);
     await next?.close().catch(() => undefined);
     owned?.close();
@@ -325,6 +370,9 @@ async function connectWithRetry(): Promise<LettaAgentClient> {
 
 export async function disconnect(): Promise<void> {
   await connecting?.catch(() => undefined);
+  activeTarget = null;
+  stopAdoptionSync?.();
+  stopAdoptionSync = null;
   for (const turn of [...turns.values()]) {
     turn.stopped = true;
     finishTurn(turn);
@@ -429,6 +477,7 @@ function toConversationSummary(conversation: LettaConversation): ConversationSum
       timestamp(conversation.created_at),
     model: conversation.model ?? null,
     cwd: getConversationCwd(conversation.id),
+    ...(conversation.archived !== undefined ? { archived: Boolean(conversation.archived) } : {}),
   };
   conversations.set(summary.id, summary);
   return summary;
@@ -487,46 +536,35 @@ async function enrichDisplayFields(
   }
 }
 
-export async function listConversationsFirstPage(
-  agentId: string,
-  pageSize = 25,
-): Promise<ConversationSummary[]> {
-  // Fast first paint WITHOUT husk flash: over-fetch 100, drop archived and
-  // title-less rows (husks render as "New chat"), then PROBE the first
-  // batch concurrently — verified rows in ~2s. The title filter alone let
-  // named cron shells through; the probe alone was too slow; both = right.
-  const sdk = await ensureClient();
-  const page = await sdk.conversations.list({ agentId, limit: 100 });
-  const titled = page.filter(
-    (conversation) =>
-      !conversation.archived &&
-      Boolean(conversation.summary || conversation.last_message_at || (conversation as { name?: string | null }).name),
-  );
-  // Probe up to 2x pageSize candidates concurrently (10-wide) — enough
-  // survive husks to fill the page.
-  const candidates = titled.slice(0, pageSize * 2);
+async function probeRealConversations(
+  sdk: Awaited<ReturnType<typeof ensureClient>>,
+  candidates: LettaConversation[],
+): Promise<LettaConversation[]> {
+  // Probe husk-status concurrently (10 at a time) — 447 sequential probes
+  // took minutes; batched concurrency brings first load to ~30s, and the
+  // memo makes every subsequent load instant.
   const verdicts = await Promise.all(
-    candidates.map((_, index) => {
+    candidates.map((candidate, index) => {
+      // Stagger: probe in waves of 10 via micro-chunking
       const chunk = Math.floor(index / 10);
       return new Promise<boolean>((resolve) => {
         setTimeout(() => {
-          void hasMessages(sdk, candidates[index]!.id).then(resolve, () => resolve(false));
+          void hasMessages(sdk, candidate.id).then(resolve, () => resolve(false));
         }, chunk * 150);
       });
     }),
   );
-  return candidates
-    .filter((_, i) => verdicts[i])
-    .slice(0, pageSize)
-    .map(toConversationSummary)
-    .sort((a, b) => b.updatedAt - a.updatedAt);
+  return candidates.filter((_, index) => verdicts[index]);
 }
 
-export async function listConversations(agentId: string): Promise<ConversationSummary[]> {
+async function listAndProjectConversations(
+  agentId: string,
+  predicate: (conversation: LettaConversation) => boolean,
+): Promise<ConversationSummary[]> {
   const sdk = await ensureClient();
   // Fetch ALL pages: the agent's conversation count can far exceed one page
   // (443 here, ~400 cron husks), and real conversations sit beyond page 1.
-  const list = [];
+  const list: LettaConversation[] = [];
   let after: string | undefined;
   let capped = false;
   for (let page = 0; page < 10; page++) {
@@ -545,29 +583,12 @@ export async function listConversations(agentId: string): Promise<ConversationSu
   if (capped) {
     console.log("[convlist] pagination cap reached — conversations beyond page 10 are NOT shown");
   }
-  // All non-archived rows are probe candidates. The SDK list projection
+  // Filtered rows are probe candidates. The SDK list projection
   // intermittently nulls summary+last_message_at for REAL conversations
   // (observed Nov 16-17; retrieve() returns them), so list-level fields are
   // not a valid discriminator — the hasMessages probe is the single gate.
-  const candidates = list.filter((conversation) => !conversation.archived);
-  // Probe husk-status concurrently (10 at a time) — 447 sequential probes
-  // took minutes; batched concurrency brings first load to ~30s, and the
-  // memo makes every subsequent load instant.
-  const verdicts = await Promise.all(
-    candidates.map((_, index, all) => {
-      // Stagger: probe in waves of 10 via micro-chunking
-      const chunk = Math.floor(index / 10);
-      return new Promise<boolean>((resolve) => {
-        setTimeout(() => {
-          void hasMessages(sdk, all[index].id).then(resolve);
-        }, chunk * 150);
-      });
-    }),
-  );
-  const kept: typeof list = [];
-  for (let i = 0; i < candidates.length; i++) {
-    if (verdicts[i]) kept.push(candidates[i]);
-  }
+  const candidates = list.filter(predicate);
+  const kept = await probeRealConversations(sdk, candidates);
   // Rows that PASSED the probe but show null summary AND null last_message_at
   // in the list projection are real conversations missing display fields —
   // retrieve() fills title/last_message_at for display only (the probe already
@@ -579,7 +600,7 @@ export async function listConversations(agentId: string): Promise<ConversationSu
     needsDisplayFields.map((conversation) => enrichDisplayFields(sdk, conversation.id)),
   );
   // Merge the memoized display fields into each row before projection.
-  const result = kept
+  return kept
     .map((conversation) => {
       const extra = enrichedFields.get(conversation.id);
       if (!extra) return conversation;
@@ -594,7 +615,38 @@ export async function listConversations(agentId: string): Promise<ConversationSu
     })
     .map(toConversationSummary)
     .sort((a, b) => b.updatedAt - a.updatedAt);
-  return result;
+}
+
+export async function listConversationsFirstPage(
+  agentId: string,
+  pageSize = 25,
+): Promise<ConversationSummary[]> {
+  // Fast first paint WITHOUT husk flash: over-fetch 100, drop archived and
+  // title-less rows (husks render as "New chat"), then PROBE the first
+  // batch concurrently — verified rows in ~2s. The title filter alone let
+  // named cron shells through; the probe alone was too slow; both = right.
+  const sdk = await ensureClient();
+  const page = await sdk.conversations.list({ agentId, limit: 100 });
+  const titled = page.filter(
+    (conversation) =>
+      !conversation.archived &&
+      Boolean(conversation.summary || conversation.last_message_at || (conversation as { name?: string | null }).name),
+  );
+  // Probe up to 2x pageSize candidates concurrently (10-wide) — enough
+  // survive husks to fill the page.
+  const kept = await probeRealConversations(sdk, titled.slice(0, pageSize * 2));
+  return kept
+    .slice(0, pageSize)
+    .map(toConversationSummary)
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export async function listConversations(agentId: string): Promise<ConversationSummary[]> {
+  return listAndProjectConversations(agentId, (conversation) => !conversation.archived);
+}
+
+export async function listArchivedConversations(agentId: string): Promise<ConversationSummary[]> {
+  return listAndProjectConversations(agentId, (conversation) => conversation.archived === true);
 }
 
 export async function renameConversation(
@@ -613,6 +665,11 @@ export async function archiveConversation(conversationId: string): Promise<void>
   await sdk.conversations.update(conversationId, { archived: true });
   conversations.delete(conversationId);
   forgetConversation(conversationId);
+}
+
+export async function restoreConversation(conversationId: string): Promise<void> {
+  const sdk = await ensureClient();
+  toConversationSummary(await sdk.conversations.update(conversationId, { archived: false }));
 }
 
 export async function loadHistory(conversationId: string, limit: number): Promise<HistoryResult> {

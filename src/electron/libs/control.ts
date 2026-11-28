@@ -1,4 +1,5 @@
 import { createAppServerClient, type AppServerClient } from "@letta-ai/letta-code/app-server-client";
+import type { AvailableSkill } from "../types.js";
 
 /**
  * A direct connection to the Letta app server for the parts of its protocol
@@ -10,15 +11,51 @@ import { createAppServerClient, type AppServerClient } from "@letta-ai/letta-cod
 
 export type ControlTarget = { url: string; authToken?: string };
 
+export type DeviceStatusSnapshot = {
+  current_available_skills?: AvailableSkill[];
+  [key: string]: unknown;
+};
+
 type Reply = { type: string; request_id?: string; success?: boolean; error?: string };
 
 let target: ControlTarget | null = null;
 let connection: Promise<AppServerClient> | null = null;
+let lastDeviceStatus: DeviceStatusSnapshot | null = null;
+const deviceStatusListeners = new Set<(status: DeviceStatusSnapshot | null) => void>();
+
+function setLastDeviceStatus(status: DeviceStatusSnapshot | null): void {
+  lastDeviceStatus = status;
+  for (const listener of deviceStatusListeners) {
+    listener(status);
+  }
+}
+
+export function getLastDeviceStatus(): DeviceStatusSnapshot | null {
+  return lastDeviceStatus;
+}
+
+export function onDeviceStatus(
+  listener: (status: DeviceStatusSnapshot | null) => void,
+): () => void {
+  deviceStatusListeners.add(listener);
+  return () => {
+    deviceStatusListeners.delete(listener);
+  };
+}
 
 export function setControlTarget(next: ControlTarget | null): void {
+  if (
+    next &&
+    target &&
+    next.url === target.url &&
+    next.authToken === target.authToken
+  ) {
+    return;
+  }
   const previous = connection;
   target = next;
   connection = null;
+  setLastDeviceStatus(null);
   void previous?.then((client) => client.close()).catch(() => undefined);
 }
 
@@ -29,6 +66,18 @@ function connect(): Promise<AppServerClient> {
   const opening: Promise<AppServerClient> = createAppServerClient(target)
     .connect()
     .then((client) => {
+      client.onMessage((message) => {
+        if (
+          message &&
+          typeof message === "object" &&
+          message.type === "update_device_status" &&
+          "device_status" in message &&
+          message.device_status &&
+          typeof message.device_status === "object"
+        ) {
+          setLastDeviceStatus(message.device_status as unknown as DeviceStatusSnapshot);
+        }
+      });
       client.onDisconnect(() => {
         if (connection === opening) connection = null;
       });

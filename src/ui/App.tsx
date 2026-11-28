@@ -1,9 +1,11 @@
 import { useEffect } from "react";
 import { AgentSettingsDialog } from "./components/AgentSettingsDialog";
+import { ArchivedChatsView } from "./components/ArchivedChatsView";
 import { AuthBanner } from "./components/AuthBanner";
 import { ChatView } from "./components/ChatView";
 import { MemoryView } from "./components/MemoryView";
 import { SchedulesView } from "./components/SchedulesView";
+import { SkillsView } from "./components/SkillsView";
 import { NewAgentDialog } from "./components/NewAgentDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
@@ -59,7 +61,17 @@ export default function App() {
   return (
     <div className="flex h-screen overflow-hidden bg-surface text-ink-900">
       <Sidebar />
-      {view === "memory" ? <MemoryView key={agentId} /> : view === "schedules" ? <SchedulesView key={agentId} /> : <ChatView />}
+      {view === "memory" ? (
+        <MemoryView key={agentId} />
+      ) : view === "schedules" ? (
+        <SchedulesView key={agentId} />
+      ) : view === "archived" ? (
+        <ArchivedChatsView key={agentId} />
+      ) : view === "skills" ? (
+        <SkillsView key={agentId} />
+      ) : (
+        <ChatView />
+      )}
       <SettingsDialog />
       <NewAgentDialog />
       <AgentSettingsDialog />

@@ -155,6 +155,23 @@ export type MemoryCommit = {
   author: string | null;
 };
 
+export type InstalledSkill = {
+  name: string;
+  description: string;
+  path: string;
+  size: number;
+};
+
+export type SkillSource = "bundled" | "global" | "agent" | "project";
+
+export type AvailableSkill = {
+  id: string;
+  name: string;
+  description: string;
+  path: string;
+  source: SkillSource;
+};
+
 export type ConversationSummary = {
   id: string;
   agentId: string;
@@ -162,6 +179,7 @@ export type ConversationSummary = {
   updatedAt: number;
   model: string | null;
   cwd: string | null;
+  archived?: boolean;
 };
 
 export type ChatTextRow = {
@@ -246,6 +264,7 @@ export type AppEvent =
   | { type: "approval.requested"; conversationId: string; agentId?: string; request: ApprovalRequest }
   | { type: "approval.resolved"; conversationId: string; requestId: string }
   | { type: "conversation.updated"; conversation: ConversationSummary }
+  | { type: "skills.updated"; skills: AvailableSkill[] }
   | { type: "menu"; command: "new-chat" | "settings" };
 
 /** Renderer -> main requests. Every method is an `ipcRenderer.invoke` round trip. */
@@ -338,11 +357,19 @@ export type AppRequests = {
   deleteMemoryFile(agentId: string, path: string): void;
   listMemoryHistory(agentId: string, path: string): MemoryCommit[];
   readMemoryFileAt(agentId: string, path: string, sha: string): string;
+  listSkills(agentId: string): InstalledSkill[];
+  deleteSkill(agentId: string, skillPath: string): void;
+  getAvailableSkills(): AvailableSkill[];
+  syncDeviceStatus(input?: { agentId?: string | null; conversationId?: string | null }): AvailableSkill[];
+  skillEnable(skillPath: string): string;
+  skillDisable(name: string): string;
   listConversations(agentId: string): ConversationSummary[];
   listConversationsFirstPage(agentId: string): ConversationSummary[];
+  listArchivedConversations(agentId: string): ConversationSummary[];
   loadHistory(conversationId: string, limit: number): HistoryResult;
   renameConversation(conversationId: string, title: string): ConversationSummary;
   archiveConversation(conversationId: string): void;
+  restoreConversation(conversationId: string): void;
   sendMessage(input: SendMessageInput): ConversationSummary;
   stopTurn(conversationId: string): void;
   respondApproval(conversationId: string, requestId: string, decision: ApprovalDecision): void;

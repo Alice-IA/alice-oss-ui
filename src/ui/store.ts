@@ -6,6 +6,7 @@ import type {
   AppEvent,
   AppSettings,
   ApprovalDecision,
+  AvailableSkill,
   ComputerSelectorField,
   ComputerSummary,
   ApprovalRequest,
@@ -13,6 +14,7 @@ import type {
   ChatTextRow,
   ConnectionState,
   ConversationSummary,
+  InstalledSkill,
   MemoryFile,
   ModelOption,
   ProviderSummary,
@@ -159,9 +161,16 @@ type AppState = {
   /** null until loaded, or when the backend manages providers itself. */
   providers: ProviderSummary[] | null;
   /** What the main area shows for the selected agent. */
-  view: "chat" | "memory" | "schedules";
+  view: "chat" | "memory" | "schedules" | "archived" | "skills";
   memory: MemoryState | null;
+  installedSkills: InstalledSkill[];
+  skills: AvailableSkill[];
+  skillsLoading: boolean;
+  skillsError: string | null;
   conversations: ConversationSummary[];
+  archivedByAgent: Record<string, ConversationSummary[]>;
+  archivedLoading: boolean;
+  archivedError: string | null;
   conversationsLoading: boolean;
   /** True from first paint until the FULL verified list lands. */
   conversationsRefreshing: boolean;
@@ -203,6 +212,7 @@ type AppState = {
   respondApproval: (requestId: string, decision: ApprovalDecision) => void;
   renameConversation: (conversationId: string, title: string) => Promise<void>;
   archiveConversation: (conversationId: string) => Promise<void>;
+  restoreConversation: (conversationId: string) => Promise<void>;
   saveSettings: (update: SettingsUpdate) => Promise<void>;
   loadProviders: () => Promise<void>;
   connectProvider: (input: {
@@ -213,6 +223,14 @@ type AppState = {
   disconnectProvider: (input: { providerId: string; providerName?: string }) => Promise<void>;
   openMemory: () => void;
   openSchedules: () => void;
+  openArchived: () => void;
+  openSkills: () => void;
+  refreshArchived: () => Promise<void>;
+  loadSkills: () => Promise<void>;
+  deleteInstalledSkill: (skillPath: string) => Promise<void>;
+  syncSkills: () => Promise<void>;
+  enableSkill: (skillPath: string) => Promise<string>;
+  disableSkill: (name: string) => Promise<string>;
   loadMemory: () => Promise<void>;
   saveMemoryFile: (path: string, content: string) => Promise<void>;
   deleteMemoryFile: (path: string) => Promise<void>;
@@ -299,7 +317,14 @@ const CLEARED = {
   providers: null,
   view: "chat",
   memory: null,
+  installedSkills: [],
+  skills: [],
+  skillsLoading: false,
+  skillsError: null,
   conversations: [],
+  archivedByAgent: {},
+  archivedLoading: false,
+  archivedError: null,
   conversationsLoading: false,
   conversationsRefreshing: false,
   conversationsLoaded: false,
@@ -380,6 +405,12 @@ export const useAppStore = create<AppState>((set, get) => ({
           // reconnects; without this the CLEARED wipe below left it empty).
           void get().refreshComputers();
           void get().refreshExecutionMode();
+          void api
+            .getAvailableSkills()
+            .then((skills) => {
+              if (skills.length > 0 && get().skills.length === 0) set({ skills });
+            })
+            .catch(() => undefined);
         } else if (event.state.status !== "ready" && previous?.status === "ready") {
           // Agents and conversations belong to the backend that just went
           // away. Computers do NOT — they're account registry data; keep the
@@ -521,6 +552,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
         break;
       }
+      case "skills.updated":
+        set({ skills: event.skills });
+        break;
       case "menu":
         if (event.command === "new-chat") get().openChat(null);
         else get().openSettings("connection");
@@ -937,15 +971,165 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   openMemory: () => {
     set({ view: "memory" });
+    if (!get().memory) void get().loadMemory();
   },
 
   openSchedules: () => {
     set({ view: "schedules" });
   },
 
+  openArchived: () => {
+    set({ view: "archived" });
+    void get().refreshArchived();
+  },
+
+  openSkills: () => {
+    set({ view: "skills" });
+    void get().loadSkills();
+  },
+
+  loadSkills: async () => {
+    const { agentId, activeId } = get();
+    if (!agentId) return;
+    if (selectIsCloudOnly(get())) {
+      set({
+        installedSkills: [],
+        skills: [],
+        skillsLoading: false,
+        skillsError: cloudOnlyMessage("Skills"),
+      });
+      return;
+    }
+    set({ skillsLoading: true, skillsError: null });
+    // Secondary source: never block MemFS installed skills on device_status.
+    void api
+      .syncDeviceStatus({ agentId, conversationId: activeId ?? "default" })
+      .then((skills) => {
+        if (get().agentId === agentId && skills.length > 0) set({ skills });
+      })
+      .catch(() => undefined);
+    try {
+      const installedSkills = await api.listSkills(agentId);
+      if (get().agentId === agentId) {
+        set({ installedSkills, skillsLoading: false, skillsError: null });
+      }
+    } catch (error) {
+      if (get().agentId === agentId) {
+        set({
+          skillsLoading: false,
+          skillsError: selectIsCloudOnly(get()) ? cloudOnlyMessage("Skills") : errorMessage(error),
+        });
+      }
+    }
+  },
+
+  deleteInstalledSkill: async (skillPath) => {
+    const { agentId } = get();
+    if (!agentId) return;
+    set({ skillsError: null });
+    try {
+      await api.deleteSkill(agentId, skillPath);
+      await get().loadSkills();
+    } catch (error) {
+      set({ skillsError: errorMessage(error) });
+      throw error;
+    }
+  },
+
+  syncSkills: async () => {
+    const { agentId, activeId } = get();
+    set({ skillsLoading: true, skillsError: null });
+    try {
+      const skills = await api.syncDeviceStatus({
+        agentId,
+        conversationId: activeId ?? "default",
+      });
+      set({ skills, skillsLoading: false, skillsError: null });
+    } catch (error) {
+      set({ skillsLoading: false, skillsError: errorMessage(error) });
+    }
+  },
+
+  enableSkill: async (skillPath) => {
+    set({ skillsError: null });
+    try {
+      const skillName = await api.skillEnable(skillPath);
+      await get().syncSkills();
+      return skillName;
+    } catch (error) {
+      const message = errorMessage(error);
+      set({ skillsError: message });
+      throw error;
+    }
+  },
+
+  disableSkill: async (name) => {
+    set({ skillsError: null });
+    try {
+      const skillName = await api.skillDisable(name);
+      await get().syncSkills();
+      return skillName;
+    } catch (error) {
+      const message = errorMessage(error);
+      set({ skillsError: message });
+      throw error;
+    }
+  },
+
+  refreshArchived: async () => {
+    const { agentId } = get();
+    if (!agentId) return;
+    set({ archivedLoading: true, archivedError: null });
+    try {
+      const archived = await api.listArchivedConversations(agentId);
+      if (get().agentId === agentId) {
+        set((state) => ({
+          archivedByAgent: { ...state.archivedByAgent, [agentId]: archived },
+          archivedLoading: false,
+          archivedError: null,
+        }));
+      }
+    } catch (error) {
+      if (get().agentId === agentId) {
+        set({ archivedLoading: false, archivedError: errorMessage(error) });
+      }
+    }
+  },
+
+  restoreConversation: async (conversationId) => {
+    const { agentId } = get();
+    try {
+      await api.restoreConversation(conversationId);
+      set((state) => {
+        if (!agentId) return state;
+        const current = state.archivedByAgent[agentId] ?? [];
+        return {
+          archivedByAgent: {
+            ...state.archivedByAgent,
+            [agentId]: current.filter((item) => item.id !== conversationId),
+          },
+        };
+      });
+      if (agentId) {
+        const conversations = await api.listConversations(agentId);
+        if (get().agentId === agentId) {
+          set({ conversations, conversationsLoaded: true });
+        }
+      }
+    } catch (error) {
+      set({ notice: errorMessage(error) });
+    }
+  },
+
   loadMemory: async () => {
     const { agentId } = get();
     if (!agentId) return;
+    if (selectIsCloudOnly(get())) {
+      set({
+        memory: { enabled: true, files: [], loading: false, error: cloudOnlyMessage("Memory") },
+      });
+      return;
+    }
     set((state) => ({
       memory: { ...(state.memory ?? { enabled: true, files: [] }), loading: true, error: null },
     }));
@@ -959,7 +1143,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           enabled: state.memory?.enabled ?? true,
           files: state.memory?.files ?? [],
           loading: false,
-          error: errorMessage(error),
+          error: selectIsCloudOnly(get()) ? cloudOnlyMessage("Memory") : errorMessage(error),
         },
       }));
     }
@@ -1353,6 +1537,21 @@ export function resolveContextWindow(
     return modelWindow;
   }
   return null;
+}
+
+export function selectIsCloudOnly(state: {
+  connection: ConnectionState | null;
+  executionMode: "local" | "remote-env" | "cloud-only";
+}): boolean {
+  return (
+    state.connection?.status === "ready" &&
+    state.connection.backend !== "remote" &&
+    state.executionMode === "cloud-only"
+  );
+}
+
+export function cloudOnlyMessage(feature: "Memory" | "Skills" | "Schedules"): string {
+  return `${feature} needs a Letta app server. Cloud-only mode runs without one — switch to Private server or a self-hosted server.`;
 }
 
 export { EMPTY_CHAT };

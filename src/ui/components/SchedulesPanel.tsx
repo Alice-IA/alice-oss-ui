@@ -5,7 +5,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 
-import { useAppStore } from "../store";
+import { cloudOnlyMessage, selectIsCloudOnly, useAppStore } from "../store";
 
 import type { CronTask } from "../../electron/libs/schedules";
 
@@ -25,14 +25,21 @@ function cronToHuman(cron: string): string {
 }
 
 export function SchedulesPanel() {
+  const isCloudOnly = useAppStore(selectIsCloudOnly);
   const [tasks, setTasks] = useState<CronTask[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setError(null);
+    const storeState = useAppStore.getState();
+    if (selectIsCloudOnly(storeState)) {
+      setError(cloudOnlyMessage("Schedules"));
+      setTasks([]);
+      return;
+    }
     try {
-      const agentId = useAppStore.getState().agentId;
+      const agentId = storeState.agentId;
       // No agent selected: empty list immediately — never hang on Loading.
       if (!agentId) {
         setTasks([]);
@@ -40,7 +47,14 @@ export function SchedulesPanel() {
       }
       setTasks(await window.bridge.listSchedules({ agentId }));
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't load schedules.");
+      const cloudOnly = selectIsCloudOnly(useAppStore.getState());
+      setError(
+        cloudOnly
+          ? cloudOnlyMessage("Schedules")
+          : e instanceof Error
+            ? e.message
+            : "Couldn't load schedules.",
+      );
       setTasks((prev) => prev ?? []);
     }
   }, []);
@@ -78,6 +92,10 @@ export function SchedulesPanel() {
       setBusy(null);
     }
   };
+
+  if (isCloudOnly) {
+    return <p className="px-1 py-3 text-sm text-muted">{cloudOnlyMessage("Schedules")}</p>;
+  }
 
   if (tasks === null) {
     return <p className="px-1 py-3 text-sm text-muted">Loading schedules…</p>;

@@ -8,12 +8,14 @@ import {
   getAgent,
   getConnection,
   listAgents,
+  listArchivedConversations,
   listConversations,
   listConversationsFirstPage,
   loadHistory,
   reconnect,
   renameConversation,
   respondApproval,
+  restoreConversation,
   sendMessage,
   stopTurn,
   updateAgent,
@@ -62,6 +64,15 @@ import {
   shutdownAdoption,
   stopRemoteEnv,
 } from "./libs/remote-env.js";
+import {
+  deleteSkill,
+  getAvailableSkills,
+  listSkills,
+  skillDisable,
+  skillEnable,
+  subscribeAvailableSkills,
+  syncDeviceStatus,
+} from "./libs/skills.js";
 import { describeError } from "./libs/transcript.js";
 import { validateEventFrame } from "./util.js";
 
@@ -250,11 +261,19 @@ const handlers: Handlers = {
   deleteMemoryFile,
   listMemoryHistory,
   readMemoryFileAt,
+  listSkills,
+  deleteSkill,
+  getAvailableSkills,
+  syncDeviceStatus: (input) => syncDeviceStatus(input),
+  skillEnable: (skillPath) => skillEnable(skillPath),
+  skillDisable: (name) => skillDisable(name),
   listConversations,
   listConversationsFirstPage,
+  listArchivedConversations,
   loadHistory,
   renameConversation,
   archiveConversation,
+  restoreConversation,
   sendMessage,
   stopTurn,
   respondApproval,
@@ -315,6 +334,7 @@ export function registerIpc(): void {
   onRemoteAuthChange((auth) => broadcast({ type: "remote_auth", auth }));
   onAdoptionChange((adoption) => broadcast({ type: "remote_adoption", adoption }));
   onHandoverChange((handover) => broadcast({ type: "remote_handover", handover }));
+  subscribeAvailableSkills((skills) => broadcast({ type: "skills.updated", skills }));
   for (const [name, handler] of Object.entries(handlers)) {
     ipcMain.handle(`app:${name}`, async (event, ...args: unknown[]) => {
       // Errors cross the bridge as data so the renderer sees the real message

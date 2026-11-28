@@ -3,8 +3,10 @@ import type {
   AgentSummary,
   AppBridge,
   AppSettings,
+  AvailableSkill,
   ChatRow,
   ConversationSummary,
+  InstalledSkill,
   ModelOption,
 } from "../../src/ui/types";
 
@@ -63,10 +65,18 @@ function createBridge() {
     deleteMemoryFile: vi.fn(),
     listMemoryHistory: vi.fn(),
     readMemoryFileAt: vi.fn(),
+    listSkills: vi.fn(async (): Promise<InstalledSkill[]> => []),
+    deleteSkill: vi.fn(async () => undefined),
+    getAvailableSkills: vi.fn(async (): Promise<AvailableSkill[]> => []),
+    syncDeviceStatus: vi.fn(async (): Promise<AvailableSkill[]> => []),
+    skillEnable: vi.fn(async () => "skill-a"),
+    skillDisable: vi.fn(async () => "skill-a"),
     listConversations: vi.fn(async () => [conversation("conv-1")]),
+    listArchivedConversations: vi.fn(async (): Promise<ConversationSummary[]> => []),
     loadHistory: vi.fn(),
     renameConversation: vi.fn(),
     archiveConversation: vi.fn(),
+    restoreConversation: vi.fn(async () => undefined),
     sendMessage: vi.fn(),
     stopTurn: vi.fn(),
     respondApproval: vi.fn(),
@@ -397,5 +407,103 @@ describe("agents", () => {
     await state().updateAgent({ name: "Renamed" });
     expect(bridge.updateAgent).toHaveBeenCalledWith("agent-2", { name: "Renamed" });
     expect(state().agents.find((agent) => agent.id === "agent-2")?.name).toBe("Renamed");
+  });
+});
+
+describe("archived chats", () => {
+  beforeEach(connect);
+
+  it("opens the archived view and loads archived conversations keyed by agent", async () => {
+    const archivedItem = conversation("arch-1", { title: "Old chat", archived: true });
+    bridge.listArchivedConversations.mockResolvedValue([archivedItem]);
+
+    state().openArchived();
+    expect(state().view).toBe("archived");
+    await flush();
+
+    expect(bridge.listArchivedConversations).toHaveBeenCalledWith("agent-2");
+    expect(state().archivedByAgent["agent-2"]).toEqual([archivedItem]);
+  });
+
+  it("restores an archived conversation, removes it from archivedByAgent, and refreshes conversations", async () => {
+    const arch1 = conversation("arch-1", { title: "First archived", archived: true });
+    const arch2 = conversation("arch-2", { title: "Second archived", archived: true });
+    const restored = conversation("arch-1", { title: "First archived", archived: false });
+    useAppStore.setState({ archivedByAgent: { "agent-2": [arch1, arch2] } });
+    bridge.listConversations.mockResolvedValue([conversation("conv-1"), restored]);
+
+    await state().restoreConversation("arch-1");
+
+    expect(bridge.restoreConversation).toHaveBeenCalledWith("arch-1");
+    expect(state().archivedByAgent["agent-2"]).toEqual([arch2]);
+    expect(bridge.listConversations).toHaveBeenCalledWith("agent-2");
+    expect(state().conversations.map((c) => c.id)).toEqual(["conv-1", "arch-1"]);
+  });
+});
+
+describe("skills", () => {
+  beforeEach(connect);
+
+  it("opens the skills view and loads installed skills from MemFS without blocking on device_status", async () => {
+    const installed: InstalledSkill = {
+      name: "pdf",
+      description: "Read PDFs",
+      path: "skills/pdf/SKILL.md",
+      size: 200,
+    };
+    bridge.listSkills.mockResolvedValue([installed]);
+
+    state().openSkills();
+    expect(state().view).toBe("skills");
+    await flush();
+
+    expect(bridge.listSkills).toHaveBeenCalledWith("agent-2");
+    expect(state().installedSkills).toEqual([installed]);
+  });
+
+  it("deletes an installed skill and reloads", async () => {
+    await state().deleteInstalledSkill("skills/pdf/SKILL.md");
+    expect(bridge.deleteSkill).toHaveBeenCalledWith("agent-2", "skills/pdf/SKILL.md");
+    expect(bridge.listSkills).toHaveBeenCalledWith("agent-2");
+  });
+
+  it("surfaces cloud-only mode message instead of calling app-server endpoints", async () => {
+    useAppStore.setState({
+      connection: { status: "ready", backend: "cloud", detail: "Letta Cloud (cloud-only)", providers: false },
+      executionMode: "cloud-only",
+    });
+
+    await state().loadMemory();
+    expect(bridge.listMemory).not.toHaveBeenCalled();
+    expect(state().memory?.error).toContain("Cloud-only mode runs without one");
+
+    await state().loadSkills();
+    expect(bridge.listSkills).not.toHaveBeenCalled();
+    expect(state().skillsError).toContain("Cloud-only mode runs without one");
+  });
+
+  it("enables and disables skills and surfaces failures", async () => {
+    await state().enableSkill("/skills/foo");
+    expect(bridge.skillEnable).toHaveBeenCalledWith("/skills/foo");
+    expect(bridge.syncDeviceStatus).toHaveBeenCalled();
+
+    await state().disableSkill("foo");
+    expect(bridge.skillDisable).toHaveBeenCalledWith("foo");
+
+    bridge.skillEnable.mockRejectedValueOnce(new Error("No SKILL.md found"));
+    await expect(state().enableSkill("/bad")).rejects.toThrow("No SKILL.md found");
+    expect(state().skillsError).toBe("No SKILL.md found");
+  });
+
+  it("updates skills when skills.updated event arrives", () => {
+    const skill: AvailableSkill = {
+      id: "global:bar",
+      name: "bar",
+      description: "Bar skill",
+      path: "/home/.letta/skills/bar",
+      source: "global",
+    };
+    state().handleEvent({ type: "skills.updated", skills: [skill] });
+    expect(state().skills).toEqual([skill]);
   });
 });
