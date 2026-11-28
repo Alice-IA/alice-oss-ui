@@ -85,6 +85,9 @@ function createMinimalBridge() {
     agentRailStatus: vi.fn(),
     schedulesByConversation: vi.fn(),
     listMonitors: vi.fn(),
+    listDirectory: vi.fn(),
+    readTextFile: vi.fn(),
+    readBinaryFile: vi.fn(),
   } satisfies Record<keyof AppBridge, unknown>;
 }
 

@@ -172,6 +172,22 @@ export type AvailableSkill = {
   source: SkillSource;
 };
 
+export type ListDirectoryOptions = {
+  includeFiles?: boolean;
+  limit?: number;
+  offset?: number;
+};
+
+export type DirectoryListing = {
+  path: string;
+  folders: string[];
+  files?: string[];
+  hasMore: boolean;
+  total?: number;
+  success: boolean;
+  error?: string;
+};
+
 export type ConversationSummary = {
   id: string;
   agentId: string;
@@ -363,6 +379,9 @@ export type AppRequests = {
   syncDeviceStatus(input?: { agentId?: string | null; conversationId?: string | null }): AvailableSkill[];
   skillEnable(skillPath: string): string;
   skillDisable(name: string): string;
+  listDirectory(path: string, options?: ListDirectoryOptions): DirectoryListing;
+  readTextFile(path: string): string;
+  readBinaryFile(path: string): string;
   listConversations(agentId: string): ConversationSummary[];
   listConversationsFirstPage(agentId: string): ConversationSummary[];
   listArchivedConversations(agentId: string): ConversationSummary[];

@@ -3,6 +3,7 @@ import { AgentSettingsDialog } from "./components/AgentSettingsDialog";
 import { ArchivedChatsView } from "./components/ArchivedChatsView";
 import { AuthBanner } from "./components/AuthBanner";
 import { ChatView } from "./components/ChatView";
+import { FilesView } from "./components/FilesView";
 import { MemoryView } from "./components/MemoryView";
 import { SchedulesView } from "./components/SchedulesView";
 import { SkillsView } from "./components/SkillsView";
@@ -69,6 +70,8 @@ export default function App() {
         <ArchivedChatsView key={agentId} />
       ) : view === "skills" ? (
         <SkillsView key={agentId} />
+      ) : view === "files" ? (
+        <FilesView key={agentId} />
       ) : (
         <ChatView />
       )}

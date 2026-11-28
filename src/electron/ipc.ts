@@ -28,6 +28,7 @@ import {
   readMemoryFileAt,
   writeMemoryFile,
 } from "./libs/memory.js";
+import { listDirectory, readBinaryFile, readTextFile } from "./libs/files.js";
 import { connectProvider, disconnectProvider, listModels, listProviders } from "./libs/providers.js";
 import {
   deleteSavedConnection,
@@ -267,6 +268,9 @@ const handlers: Handlers = {
   syncDeviceStatus: (input) => syncDeviceStatus(input),
   skillEnable: (skillPath) => skillEnable(skillPath),
   skillDisable: (name) => skillDisable(name),
+  listDirectory: (path, options) => listDirectory(path, options),
+  readTextFile: (path) => readTextFile(path),
+  readBinaryFile: (path) => readBinaryFile(path),
   listConversations,
   listConversationsFirstPage,
   listArchivedConversations,

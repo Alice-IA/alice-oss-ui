@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { classifyFilePath, imageMimeType, isUtf8DecodeError } from "./lib/files";
 import { mergeHistory, optimisticUserRow, rowIdentity, upsertRows } from "./lib/rows";
 import type {
   AgentSummary,
@@ -86,6 +87,36 @@ export type MemoryState = {
   files: MemoryFile[];
 };
 
+export type FolderChildrenState = {
+  folders: string[];
+  files: string[];
+  hasMore: boolean;
+  total?: number;
+  loading: boolean;
+  loadingMore: boolean;
+  error: string | null;
+};
+
+export type FilesRootState = {
+  expanded: Record<string, boolean>;
+  children: Record<string, FolderChildrenState>;
+  selectedFile: string | null;
+  fileKind: "text" | "image" | "binary" | null;
+  fileContent: string | null;
+  fileLoading: boolean;
+  fileError: string | null;
+};
+
+export const EMPTY_FILES_ROOT: FilesRootState = {
+  expanded: {},
+  children: {},
+  selectedFile: null,
+  fileKind: null,
+  fileContent: null,
+  fileLoading: false,
+  fileError: null,
+};
+
 export type SettingsTab = "connection" | "providers";
 
 const EMPTY_CHAT: ChatState = {
@@ -161,8 +192,9 @@ type AppState = {
   /** null until loaded, or when the backend manages providers itself. */
   providers: ProviderSummary[] | null;
   /** What the main area shows for the selected agent. */
-  view: "chat" | "memory" | "schedules" | "archived" | "skills";
+  view: "chat" | "memory" | "schedules" | "archived" | "skills" | "files";
   memory: MemoryState | null;
+  filesByRoot: Record<string, FilesRootState>;
   installedSkills: InstalledSkill[];
   skills: AvailableSkill[];
   skillsLoading: boolean;
@@ -225,6 +257,12 @@ type AppState = {
   openSchedules: () => void;
   openArchived: () => void;
   openSkills: () => void;
+  openFiles: () => void;
+  loadFolder: (root: string, folderPath: string) => Promise<void>;
+  loadMoreFolder: (root: string, folderPath: string) => Promise<void>;
+  toggleFolder: (root: string, folderPath: string) => Promise<void>;
+  selectFile: (root: string, filePath: string) => Promise<void>;
+  refreshFiles: (root?: string) => Promise<void>;
   refreshArchived: () => Promise<void>;
   loadSkills: () => Promise<void>;
   deleteInstalledSkill: (skillPath: string) => Promise<void>;
@@ -317,6 +355,7 @@ const CLEARED = {
   providers: null,
   view: "chat",
   memory: null,
+  filesByRoot: {},
   installedSkills: [],
   skills: [],
   skillsLoading: false,
@@ -626,6 +665,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       pendingFirstMessage: null,
       view: "chat",
       memory: null,
+      filesByRoot: {},
     });
     void api
       .updateSettings({ agentId })
@@ -986,6 +1026,345 @@ export const useAppStore = create<AppState>((set, get) => ({
   openSkills: () => {
     set({ view: "skills" });
     void get().loadSkills();
+  },
+
+  openFiles: () => {
+    set({ view: "files" });
+    const state = get();
+    const root = selectCwd(state, state.activeId ?? NEW_CHAT);
+    if (root && !state.filesByRoot[root]?.children[root]) {
+      void get().loadFolder(root, root);
+    }
+  },
+
+  loadFolder: async (root, folderPath) => {
+    const existing = get().filesByRoot[root]?.children[folderPath];
+    if (existing?.loading) return;
+    set((state) => {
+      const prevRoot = state.filesByRoot[root] ?? EMPTY_FILES_ROOT;
+      return {
+        filesByRoot: {
+          ...state.filesByRoot,
+          [root]: {
+            ...prevRoot,
+            children: {
+              ...prevRoot.children,
+              [folderPath]: {
+                folders: [],
+                files: [],
+                hasMore: false,
+                loading: true,
+                loadingMore: false,
+                error: null,
+              },
+            },
+          },
+        },
+      };
+    });
+    try {
+      const listing = await api.listDirectory(folderPath, { includeFiles: true, limit: 200, offset: 0 });
+      set((state) => {
+        const prevRoot = state.filesByRoot[root] ?? EMPTY_FILES_ROOT;
+        return {
+          filesByRoot: {
+            ...state.filesByRoot,
+            [root]: {
+              ...prevRoot,
+              children: {
+                ...prevRoot.children,
+                [folderPath]: {
+                  folders: listing.folders,
+                  files: listing.files ?? [],
+                  hasMore: listing.hasMore,
+                  total: listing.total,
+                  loading: false,
+                  loadingMore: false,
+                  error: null,
+                },
+              },
+            },
+          },
+        };
+      });
+    } catch (error) {
+      set((state) => {
+        const prevRoot = state.filesByRoot[root] ?? EMPTY_FILES_ROOT;
+        return {
+          filesByRoot: {
+            ...state.filesByRoot,
+            [root]: {
+              ...prevRoot,
+              children: {
+                ...prevRoot.children,
+                [folderPath]: {
+                  folders: [],
+                  files: [],
+                  hasMore: false,
+                  loading: false,
+                  loadingMore: false,
+                  error: errorMessage(error),
+                },
+              },
+            },
+          },
+        };
+      });
+    }
+  },
+
+  loadMoreFolder: async (root, folderPath) => {
+    const currentEntry = get().filesByRoot[root]?.children[folderPath];
+    if (!currentEntry || !currentEntry.hasMore || currentEntry.loading || currentEntry.loadingMore) return;
+    const offset = currentEntry.folders.length + currentEntry.files.length;
+    set((state) => {
+      const prevRoot = state.filesByRoot[root] ?? EMPTY_FILES_ROOT;
+      const entry = prevRoot.children[folderPath];
+      if (!entry) return state;
+      return {
+        filesByRoot: {
+          ...state.filesByRoot,
+          [root]: {
+            ...prevRoot,
+            children: {
+              ...prevRoot.children,
+              [folderPath]: { ...entry, loadingMore: true, error: null },
+            },
+          },
+        },
+      };
+    });
+    try {
+      const listing = await api.listDirectory(folderPath, {
+        includeFiles: true,
+        limit: 200,
+        offset,
+      });
+      set((state) => {
+        const prevRoot = state.filesByRoot[root] ?? EMPTY_FILES_ROOT;
+        const entry = prevRoot.children[folderPath];
+        if (!entry) return state;
+        const folders = [...entry.folders];
+        for (const folder of listing.folders) {
+          if (!folders.includes(folder)) folders.push(folder);
+        }
+        const files = [...entry.files];
+        for (const file of listing.files ?? []) {
+          if (!files.includes(file)) files.push(file);
+        }
+        return {
+          filesByRoot: {
+            ...state.filesByRoot,
+            [root]: {
+              ...prevRoot,
+              children: {
+                ...prevRoot.children,
+                [folderPath]: {
+                  folders,
+                  files,
+                  hasMore: listing.hasMore,
+                  total: listing.total,
+                  loading: false,
+                  loadingMore: false,
+                  error: null,
+                },
+              },
+            },
+          },
+        };
+      });
+    } catch (error) {
+      set((state) => {
+        const prevRoot = state.filesByRoot[root] ?? EMPTY_FILES_ROOT;
+        const entry = prevRoot.children[folderPath];
+        if (!entry) return state;
+        return {
+          filesByRoot: {
+            ...state.filesByRoot,
+            [root]: {
+              ...prevRoot,
+              children: {
+                ...prevRoot.children,
+                [folderPath]: {
+                  ...entry,
+                  loadingMore: false,
+                  error: errorMessage(error),
+                },
+              },
+            },
+          },
+        };
+      });
+    }
+  },
+
+  toggleFolder: async (root, folderPath) => {
+    const currentRoot = get().filesByRoot[root] ?? EMPTY_FILES_ROOT;
+    const nextExpanded = !currentRoot.expanded[folderPath];
+    set((state) => {
+      const prevRoot = state.filesByRoot[root] ?? EMPTY_FILES_ROOT;
+      return {
+        filesByRoot: {
+          ...state.filesByRoot,
+          [root]: {
+            ...prevRoot,
+            expanded: { ...prevRoot.expanded, [folderPath]: nextExpanded },
+          },
+        },
+      };
+    });
+    const cached = get().filesByRoot[root]?.children[folderPath];
+    if (nextExpanded && (!cached || cached.error)) {
+      await get().loadFolder(root, folderPath);
+    }
+  },
+
+  selectFile: async (root, filePath) => {
+    const mode = classifyFilePath(filePath);
+    if (mode === "binary") {
+      set((state) => {
+        const prevRoot = state.filesByRoot[root] ?? EMPTY_FILES_ROOT;
+        return {
+          filesByRoot: {
+            ...state.filesByRoot,
+            [root]: {
+              ...prevRoot,
+              selectedFile: filePath,
+              fileKind: "binary",
+              fileContent: null,
+              fileLoading: false,
+              fileError: null,
+            },
+          },
+        };
+      });
+      return;
+    }
+
+    set((state) => {
+      const prevRoot = state.filesByRoot[root] ?? EMPTY_FILES_ROOT;
+      return {
+        filesByRoot: {
+          ...state.filesByRoot,
+          [root]: {
+            ...prevRoot,
+            selectedFile: filePath,
+            fileKind: mode,
+            fileContent: null,
+            fileLoading: true,
+            fileError: null,
+          },
+        },
+      };
+    });
+
+    try {
+      if (mode === "image") {
+        const base64 = await api.readBinaryFile(filePath);
+        if (get().filesByRoot[root]?.selectedFile !== filePath) return;
+        const mime = imageMimeType(filePath) ?? "image/png";
+        set((state) => {
+          const prevRoot = state.filesByRoot[root] ?? EMPTY_FILES_ROOT;
+          return {
+            filesByRoot: {
+              ...state.filesByRoot,
+              [root]: {
+                ...prevRoot,
+                fileKind: "image",
+                fileContent: `data:${mime};base64,${base64}`,
+                fileLoading: false,
+                fileError: null,
+              },
+            },
+          };
+        });
+      } else {
+        const text = await api.readTextFile(filePath);
+        if (get().filesByRoot[root]?.selectedFile !== filePath) return;
+        if (text.includes("\0")) {
+          set((state) => {
+            const prevRoot = state.filesByRoot[root] ?? EMPTY_FILES_ROOT;
+            return {
+              filesByRoot: {
+                ...state.filesByRoot,
+                [root]: {
+                  ...prevRoot,
+                  fileKind: "binary",
+                  fileContent: null,
+                  fileLoading: false,
+                  fileError: null,
+                },
+              },
+            };
+          });
+          return;
+        }
+        set((state) => {
+          const prevRoot = state.filesByRoot[root] ?? EMPTY_FILES_ROOT;
+          return {
+            filesByRoot: {
+              ...state.filesByRoot,
+              [root]: {
+                ...prevRoot,
+                fileKind: "text",
+                fileContent: text,
+                fileLoading: false,
+                fileError: null,
+              },
+            },
+          };
+        });
+      }
+    } catch (error) {
+      if (get().filesByRoot[root]?.selectedFile !== filePath) return;
+      const message = errorMessage(error);
+      const isBinaryFallback = mode === "text" && isUtf8DecodeError(message);
+      set((state) => {
+        const prevRoot = state.filesByRoot[root] ?? EMPTY_FILES_ROOT;
+        return {
+          filesByRoot: {
+            ...state.filesByRoot,
+            [root]: {
+              ...prevRoot,
+              fileKind: isBinaryFallback ? "binary" : prevRoot.fileKind,
+              fileContent: null,
+              fileLoading: false,
+              fileError: isBinaryFallback ? null : message,
+            },
+          },
+        };
+      });
+    }
+  },
+
+  refreshFiles: async (rootArg) => {
+    const state = get();
+    const root = rootArg ?? selectCwd(state, state.activeId ?? NEW_CHAT);
+    if (!root) return;
+    const prev = state.filesByRoot[root] ?? EMPTY_FILES_ROOT;
+    const expandedFolders = Object.entries(prev.expanded)
+      .filter(([, isOpen]) => isOpen)
+      .map(([path]) => path);
+    const selectedFile = prev.selectedFile;
+
+    set((current) => {
+      const currRoot = current.filesByRoot[root] ?? EMPTY_FILES_ROOT;
+      return {
+        filesByRoot: {
+          ...current.filesByRoot,
+          [root]: {
+            ...currRoot,
+            children: {},
+          },
+        },
+      };
+    });
+
+    const toLoad = [root, ...expandedFolders.filter((path) => path !== root)];
+    await Promise.all([
+      ...toLoad.map((folderPath) => get().loadFolder(root, folderPath)),
+      ...(selectedFile ? [get().selectFile(root, selectedFile)] : []),
+    ]);
   },
 
   loadSkills: async () => {

@@ -124,6 +124,9 @@ function createBridge() {
     agentRailStatus: vi.fn().mockResolvedValue({ agentId: "", latestAt: null, latestConversationId: null }),
     schedulesByConversation: vi.fn().mockResolvedValue({}),
     listMonitors: vi.fn().mockResolvedValue([]),
+    listDirectory: vi.fn().mockResolvedValue({ path: "", folders: [], files: [], hasMore: false, success: true }),
+    readTextFile: vi.fn().mockResolvedValue(""),
+    readBinaryFile: vi.fn().mockResolvedValue(""),
   } satisfies Record<keyof AppBridge, unknown>;
 }
 
