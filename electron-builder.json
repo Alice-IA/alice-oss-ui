@@ -1,6 +1,7 @@
 {
     "appId": "dev.argusai.alice",
     "productName": "Alice Desktop",
+    "npmRebuild": false,
     "files": [
         "dist-electron",
         "dist-react",
