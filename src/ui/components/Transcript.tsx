@@ -79,7 +79,12 @@ function AgentAvatarSlot({ visible }: { visible: boolean }) {
 const AssistantMessage = ({ row, showAvatar }: { row: ChatTextRow; showAvatar: boolean }) => (
   <div className="flex min-w-0 items-start justify-start gap-3">
     <AgentAvatarSlot visible={showAvatar} />
-    <div className="min-w-0 max-w-[calc(85%-3.5rem)] rounded-2xl bg-surface-tertiary px-4 py-2.5 text-ink-900">
+    <div
+      className="min-w-0 max-w-[calc(85%-3.5rem)] rounded-2xl px-4 py-2.5 text-ink-900"
+      style={{
+        backgroundColor: "color-mix(in srgb, var(--color-surface-tertiary) var(--bubble-mix), transparent)",
+      }}
+    >
       <div className="min-w-0 break-words">
         <MDContent text={row.text} />
       </div>
