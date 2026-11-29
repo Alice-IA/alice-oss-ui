@@ -499,13 +499,12 @@ export async function getAgent(agentId: string): Promise<AgentDetails> {
 
 export async function updateAgent(agentId: string, update: AgentUpdate): Promise<AgentSummary> {
   const sdk = await ensureClient();
-  const name = update.name?.trim();
   return toAgentSummary(
     await sdk.agents.update(agentId, {
-      ...(name ? { name } : {}),
-      ...(update.description !== undefined ? { description: update.description.trim() } : {}),
       ...(update.model ? { model: update.model } : {}),
-      ...(update.system !== undefined ? { system: update.system } : {}),
+      ...(update.contextWindowLimit !== undefined
+        ? { contextWindowLimit: update.contextWindowLimit }
+        : {}),
     }),
   );
 }

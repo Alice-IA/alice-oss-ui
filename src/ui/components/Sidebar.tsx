@@ -4,6 +4,7 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { modelLabel, relativeTime } from "../lib/format";
 import { useAppStore } from "../store";
 import type { ConnectionState, ConversationSummary } from "../types";
+import { AgentAvatar } from "./AgentAvatar";
 import {
   CalendarIcon,
   CheckIcon,
@@ -25,51 +26,6 @@ import {
 const isMac = window.bridge.platform === "darwin";
 const MORE_EXPANDED_KEY = "sidebar:more-expanded";
 
-const AGENT_ART: Record<string, string> = {
-  "agent-b499137a": new URL("../assets/agents/agent-b499137a.png", import.meta.url).toString(),
-  "agent-a237fa13": new URL("../assets/agents/agent-a237fa13.png", import.meta.url).toString(),
-  "agent-edc25b5d": new URL("../assets/agents/agent-edc25b5d.png", import.meta.url).toString(),
-  "agent-8e405fb7": new URL("../assets/agents/agent-8e405fb7.png", import.meta.url).toString(),
-  "agent-5b2254e8": new URL("../assets/agents/agent-5b2254e8.png", import.meta.url).toString(),
-  "agent-e6f1a549": new URL("../assets/agents/agent-e6f1a549.png", import.meta.url).toString(),
-};
-
-function artFor(agentId: string): string | undefined {
-  for (const [prefix, url] of Object.entries(AGENT_ART)) {
-    if (agentId.startsWith(prefix)) return url;
-  }
-  return undefined;
-}
-
-function colorFor(name: string): string {
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) | 0;
-  const hues = [210, 265, 320, 15, 40, 90, 140, 175];
-  const hue = hues[Math.abs(hash) % hues.length];
-  return `hsl(${hue} 55% 45%)`;
-}
-
-function initial(name: string): string {
-  const trimmed = name.trim();
-  return trimmed ? trimmed[0]!.toUpperCase() : "?";
-}
-
-function AgentAvatar({ id, name, size = "md" }: { id: string; name: string; size?: "sm" | "md" }) {
-  const art = artFor(id);
-  const dims = size === "sm" ? "h-6 w-6 text-[11px]" : "h-8 w-8 text-xs";
-  if (art) {
-    return <img src={art} alt={name} decoding="async" className={`${dims} shrink-0 rounded-full object-cover`} />;
-  }
-  return (
-    <span
-      className={`${dims} flex shrink-0 items-center justify-center rounded-full font-semibold text-white`}
-      style={{ backgroundColor: colorFor(name) }}
-    >
-      {initial(name)}
-    </span>
-  );
-}
-
 const menuContent =
   "z-50 min-w-[220px] rounded-xl border border-border bg-surface p-1 shadow-elevated";
 const menuItem =
@@ -81,7 +37,7 @@ function AgentSwitcher() {
   const models = useAppStore((state) => state.models);
   const selectAgent = useAppStore((state) => state.selectAgent);
   const setNewAgentOpen = useAppStore((state) => state.setNewAgentOpen);
-  const setAgentSettingsOpen = useAppStore((state) => state.setAgentSettingsOpen);
+  const openAgentSettings = useAppStore((state) => state.openAgentSettings);
   const current = agents.find((agent) => agent.id === agentId);
 
   return (
@@ -89,7 +45,7 @@ function AgentSwitcher() {
       <button
         type="button"
         disabled={!current}
-        onClick={() => setAgentSettingsOpen(true)}
+        onClick={openAgentSettings}
         className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition-colors outline-none hover:bg-ink-900/5 disabled:cursor-not-allowed disabled:opacity-50"
         title="Agent settings"
       >

@@ -31,6 +31,7 @@ import type {
 } from "./types";
 
 const api = window.bridge;
+const avatarRequests = new Map<string, Promise<string | null>>();
 
 /**
  * The effective execution environment for the active conversation:
@@ -221,7 +222,9 @@ type AppState = {
   /** null until loaded, or when the backend manages providers itself. */
   providers: ProviderSummary[] | null;
   /** What the main area shows for the selected agent. */
-  view: "chat" | "memory" | "schedules" | "archived" | "skills" | "files" | "connectors";
+  view: "chat" | "memory" | "schedules" | "archived" | "skills" | "files" | "connectors" | "agentSettings";
+  agentSettingsReturnView: "chat" | "memory" | "schedules" | "archived" | "skills" | "files" | "connectors";
+  agentAvatars: Record<string, string | null>;
   schedulesFromChat: boolean;
   memory: MemoryState | null;
   filesByRoot: Record<string, FilesRootState>;
@@ -268,7 +271,6 @@ type AppState = {
   settingsOpen: boolean;
   settingsTab: SettingsTab;
   newAgentOpen: boolean;
-  agentSettingsOpen: boolean;
 
   bootstrap: () => Promise<void>;
   handleEvent: (event: AppEvent) => void;
@@ -364,7 +366,9 @@ type AppState = {
   setNotice: (notice: string | null) => void;
   setSettingsOpen: (open: boolean) => void;
   setNewAgentOpen: (open: boolean) => void;
-  setAgentSettingsOpen: (open: boolean) => void;
+  openAgentSettings: () => void;
+  closeAgentSettings: () => void;
+  loadAgentAvatar: (agentId: string, force?: boolean) => Promise<string | null>;
 };
 
 function errorMessage(error: unknown): string {
@@ -429,6 +433,8 @@ const CLEARED = {
   remoteAuth: { status: "idle" },
   providers: null,
   view: "chat",
+  agentSettingsReturnView: "chat",
+  agentAvatars: {},
   schedulesFromChat: false,
   memory: null,
   filesByRoot: {},
@@ -466,7 +472,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   settingsOpen: false,
   settingsTab: "connection",
   newAgentOpen: false,
-  agentSettingsOpen: false,
 
   bootstrap: async () => {
     const [settings, connection] = await Promise.all([api.getSettings(), api.getConnection()]);
@@ -773,6 +778,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       activeId: null,
       pendingFirstMessage: null,
       view: "chat",
+      agentSettingsReturnView: "chat",
       memory: null,
       filesByRoot: {},
     });
@@ -869,7 +875,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { agentId } = get();
     if (!agentId)         return;
     await api.deleteAgent(agentId);
-    set({ agentSettingsOpen: false });
+    set({ view: "chat", agentSettingsReturnView: "chat" });
     // Picks another agent, or shows the "create your first agent" screen.
     await get().refreshAgents();
   },
@@ -1940,6 +1946,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { agentId } = get();
     if (!agentId) return;
     await api.writeMemoryFile(agentId, path, content);
+    if (path.trim() === "profile.png") void get().loadAgentAvatar(agentId, true);
     await get().loadMemory();
   },
 
@@ -1947,6 +1954,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { agentId } = get();
     if (!agentId) return;
     await api.deleteMemoryFile(agentId, path);
+    if (path.trim() === "profile.png") void get().loadAgentAvatar(agentId, true);
     await get().loadMemory();
   },
 
@@ -2193,7 +2201,36 @@ export const useAppStore = create<AppState>((set, get) => ({
   setNotice: (notice) => set({ notice }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
   setNewAgentOpen: (newAgentOpen) => set({ newAgentOpen }),
-  setAgentSettingsOpen: (agentSettingsOpen) => set({ agentSettingsOpen }),
+  openAgentSettings: () =>
+    set((state) => ({
+      view: "agentSettings",
+      agentSettingsReturnView:
+        state.view === "agentSettings" ? state.agentSettingsReturnView : state.view,
+    })),
+  closeAgentSettings: () =>
+    set((state) => ({
+      view: state.agentSettingsReturnView,
+      agentSettingsReturnView: "chat",
+    })),
+  loadAgentAvatar: async (agentId, force = false) => {
+    const cached = get().agentAvatars[agentId];
+    if (!force && cached !== undefined) return cached;
+    const existing = avatarRequests.get(agentId);
+    if (!force && existing) return existing;
+    const pending = api
+      .getAgentAvatar(agentId)
+      .catch(() => null)
+      .then((url) => {
+        const value = typeof url === "string" && url ? url : null;
+        set((state) => ({ agentAvatars: { ...state.agentAvatars, [agentId]: value } }));
+        return value;
+      })
+      .finally(() => {
+        if (avatarRequests.get(agentId) === pending) avatarRequests.delete(agentId);
+      });
+    avatarRequests.set(agentId, pending);
+    return pending;
+  },
 }));
 
 // --- Selectors --------------------------------------------------------------

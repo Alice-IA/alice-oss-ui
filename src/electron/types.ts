@@ -84,13 +84,28 @@ export type AgentDetails = AgentSummary & {
   system: string;
 };
 
-/** Fields left out are not changed. */
+/** Fields left out are not changed. Identity fields (name, description, system) are read-only. */
 export type AgentUpdate = {
-  name?: string;
-  description?: string;
   /** Default model for new chats. */
   model?: string;
-  system?: string;
+  /** Context window limit in tokens. */
+  contextWindowLimit?: number;
+};
+
+export type ToolsetName = "codex" | "default" | "letta" | "none";
+export type ToolsetPreference = ToolsetName | "auto";
+export type ToolsetState = {
+  currentToolset: ToolsetName | null;
+  currentToolsetPreference: ToolsetPreference | null;
+};
+
+export type ReflectionTriggerMode = "off" | "step-count" | "compaction-event";
+export type ReflectionMergeMode = "auto" | "explicit";
+export type ReflectionSettings = {
+  trigger: ReflectionTriggerMode;
+  stepCount: number;
+  merge: ReflectionMergeMode;
+  mergeInstructions?: string;
 };
 
 export type ModelOption = {
@@ -544,6 +559,22 @@ export type AppRequests = {
   getAgent(agentId: string): AgentDetails;
   updateAgent(agentId: string, update: AgentUpdate): AgentSummary;
   deleteAgent(agentId: string): void;
+  getAgentAvatar(agentId: string): string | null;
+  getToolsetPreference(input: { agentId: string; conversationId: string }): ToolsetState;
+  updateToolsetPreference(input: {
+    agentId: string;
+    conversationId: string;
+    preference: ToolsetPreference;
+  }): ToolsetState;
+  listAgentSecrets(agentId: string): string[];
+  setAgentSecret(input: { agentId: string; key: string; value: string }): string[];
+  deleteAgentSecret(input: { agentId: string; key: string }): string[];
+  getReflectionSettings(input: { agentId: string; conversationId: string }): ReflectionSettings | null;
+  setReflectionSettings(input: {
+    agentId: string;
+    conversationId: string;
+    settings: ReflectionSettings;
+  }): ReflectionSettings | null;
   listModels(refresh?: boolean): ModelOption[];
   listProviders(): ProviderSummary[];
   connectProvider(input: {

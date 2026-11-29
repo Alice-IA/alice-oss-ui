@@ -98,6 +98,24 @@ export async function readMemoryFile(agentId: string, path: string): Promise<str
   return reply.content ?? "";
 }
 
+/**
+ * Read `profile.png` from the agent's MemFS root as a base64 data URL, or
+ * null when absent or unreadable. Read-only: never converts or writes images.
+ */
+export async function readAgentAvatar(agentId: string): Promise<string | null> {
+  try {
+    const reply = await request<MemoryFileReply>("read_memory_file", {
+      agent_id: agentId,
+      path: "profile.png",
+      encoding: "base64",
+    });
+    if (!reply.content) return null;
+    return `data:image/png;base64,${reply.content}`;
+  } catch {
+    return null;
+  }
+}
+
 export async function writeMemoryFile(
   agentId: string,
   rawPath: string,

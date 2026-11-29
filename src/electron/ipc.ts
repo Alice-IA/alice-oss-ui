@@ -29,10 +29,20 @@ import {
   deleteMemoryFile,
   listMemory,
   listMemoryHistory,
+  readAgentAvatar,
   readMemoryFile,
   readMemoryFileAt,
   writeMemoryFile,
 } from "./libs/memory.js";
+import {
+  deleteAgentSecret,
+  getReflectionSettings,
+  getToolsetPreference,
+  listAgentSecrets,
+  setAgentSecret,
+  setReflectionSettings,
+  updateToolsetPreference,
+} from "./libs/agent-settings.js";
 import { listDirectory, readBinaryFile, readTextFile } from "./libs/files.js";
 import { connectProvider, disconnectProvider, listModels, listProviders } from "./libs/providers.js";
 import {
@@ -372,6 +382,14 @@ const handlers: Handlers = {
     return agent;
   },
   deleteAgent,
+  getAgentAvatar: (agentId) => readAgentAvatar(agentId),
+  getToolsetPreference: (input) => getToolsetPreference(input),
+  updateToolsetPreference: (input) => updateToolsetPreference(input),
+  listAgentSecrets: (agentId) => listAgentSecrets(agentId),
+  setAgentSecret: (input) => setAgentSecret(input),
+  deleteAgentSecret: (input) => deleteAgentSecret(input),
+  getReflectionSettings: (input) => getReflectionSettings(input),
+  setReflectionSettings: (input) => setReflectionSettings(input),
   listModels,
   listProviders,
   connectProvider,

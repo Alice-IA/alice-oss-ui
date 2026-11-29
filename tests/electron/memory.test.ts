@@ -156,3 +156,20 @@ describe("history", () => {
     expect(request).toHaveBeenCalledWith("memory_history", { agent_id: "agent-1", file_path: "notes.md", limit: 50 });
   });
 });
+
+describe("readAgentAvatar", () => {
+  it("reads profile.png from the MemFS root as a base64 PNG data URL", async () => {
+    request.mockResolvedValue({ content: "iVBORw0KGgo=" });
+    expect(await memory.readAgentAvatar("agent-1")).toBe("data:image/png;base64,iVBORw0KGgo=");
+    expect(request).toHaveBeenCalledWith("read_memory_file", {
+      agent_id: "agent-1",
+      path: "profile.png",
+      encoding: "base64",
+    });
+  });
+
+  it("returns null when profile.png does not exist", async () => {
+    request.mockRejectedValue(new Error("File not found"));
+    expect(await memory.readAgentAvatar("agent-1")).toBeNull();
+  });
+});

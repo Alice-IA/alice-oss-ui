@@ -56,6 +56,14 @@ function createBridge() {
     getAgent: vi.fn(),
     updateAgent: vi.fn(),
     deleteAgent: vi.fn(async () => undefined),
+    getAgentAvatar: vi.fn(async () => null),
+    getToolsetPreference: vi.fn(async () => ({ currentToolset: null, currentToolsetPreference: null })),
+    updateToolsetPreference: vi.fn(),
+    listAgentSecrets: vi.fn(async () => []),
+    setAgentSecret: vi.fn(async () => []),
+    deleteAgentSecret: vi.fn(async () => []),
+    getReflectionSettings: vi.fn(async () => null),
+    setReflectionSettings: vi.fn(async () => null),
     listModels: vi.fn(async (): Promise<ModelOption[]> => []),
     listProviders: vi.fn(async () => []),
     connectProvider: vi.fn(),
@@ -415,11 +423,11 @@ describe("agents", () => {
   it("moves to another agent after the selected one is deleted", async () => {
     bridge.listAgents.mockResolvedValue([agents[0]!]);
     bridge.getSettings.mockResolvedValue({ ...settings, agentId: null });
-    useAppStore.setState({ agentSettingsOpen: true });
+    useAppStore.setState({ view: "agentSettings" });
 
     await state().deleteAgent();
     expect(bridge.deleteAgent).toHaveBeenCalledWith("agent-2");
-    expect(state().agentSettingsOpen).toBe(false);
+    expect(state().view).toBe("chat");
     expect(state().agentId).toBe("agent-1");
   });
 
@@ -432,10 +440,20 @@ describe("agents", () => {
   });
 
   it("replaces the agent in the list after an update", async () => {
-    bridge.updateAgent.mockResolvedValue({ ...agents[1]!, name: "Renamed" });
-    await state().updateAgent({ name: "Renamed" });
-    expect(bridge.updateAgent).toHaveBeenCalledWith("agent-2", { name: "Renamed" });
-    expect(state().agents.find((agent) => agent.id === "agent-2")?.name).toBe("Renamed");
+    bridge.updateAgent.mockResolvedValue({
+      ...agents[1]!,
+      model: "provider/updated",
+      contextWindow: 128_000,
+    });
+    await state().updateAgent({ model: "provider/updated", contextWindowLimit: 128_000 });
+    expect(bridge.updateAgent).toHaveBeenCalledWith("agent-2", {
+      model: "provider/updated",
+      contextWindowLimit: 128_000,
+    });
+    expect(state().agents.find((agent) => agent.id === "agent-2")).toMatchObject({
+      model: "provider/updated",
+      contextWindow: 128_000,
+    });
   });
 });
 

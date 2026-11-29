@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { AgentSettingsDialog } from "./components/AgentSettingsDialog";
+import { AgentSettingsView } from "./components/AgentSettingsView";
 import { ArchivedChatsView } from "./components/ArchivedChatsView";
 import { AuthBanner } from "./components/AuthBanner";
 import { ChatView } from "./components/ChatView";
@@ -75,12 +75,13 @@ export default function App() {
         <FilesView key={agentId} />
       ) : view === "connectors" ? (
         <ConnectorsView key={agentId} />
+      ) : view === "agentSettings" ? (
+        <AgentSettingsView key={agentId} />
       ) : (
         <ChatView />
       )}
       <SettingsDialog />
       <NewAgentDialog />
-      <AgentSettingsDialog />
       <AuthBanner />
       <Notice />
     </div>
