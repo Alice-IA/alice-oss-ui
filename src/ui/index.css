@@ -183,51 +183,51 @@ input:focus-visible {
 /* Dark mode overrides using CSS custom properties */
 @media (prefers-color-scheme: dark) {
   :root {
-    --color-brand: #5eead4;
-    --color-brand-content: #042f2e;
-    --color-brand-hover: #2dd4bf;
-    --color-brand-light: #0f2926;
-    --color-brand-light-content: #5eead4;
+    --color-brand: #e8e2d4;
+    --color-brand-content: #141414;
+    --color-brand-hover: #f2ecdf;
+    --color-brand-light: #242220;
+    --color-brand-light-content: #e8e2d4;
 
-    --color-surface: #121817;
-    --color-surface-secondary: #0e1312;
-    --color-surface-tertiary: #172120;
-    --color-surface-hover: #172120;
+    --color-surface: #141414;
+    --color-surface-secondary: #0f0f0f;
+    --color-surface-tertiary: #1c1c1c;
+    --color-surface-hover: #1c1c1c;
 
-    --color-ink-900: #d6d6d6;
-    --color-ink-800: #c2c2c2;
-    --color-ink-700: #a6a6a6;
-    --color-ink-600: #8c8c8c;
-    --color-ink-500: #737373;
-    --color-ink-400: #22302e;
+    --color-ink-900: #e8e8e8;
+    --color-ink-800: #cfcfcf;
+    --color-ink-700: #a8a8a8;
+    --color-ink-600: #8a8a8a;
+    --color-ink-500: #6f6f6f;
+    --color-ink-400: #2a2a2a;
 
-    --color-muted: #8c8c8c;
-    --color-muted-light: #737373;
+    --color-muted: #8a8a8a;
+    --color-muted-light: #6f6f6f;
 
-    --color-accent: #5eead4;
-    --color-accent-hover: #2dd4bf;
-    --color-accent-light: #0f2926;
-    --color-accent-subtle: #132d2a;
+    --color-accent: #e8e2d4;
+    --color-accent-hover: #f2ecdf;
+    --color-accent-light: #242220;
+    --color-accent-subtle: #2a2724;
 
     --color-error: #ff6b6b;
     --color-error-light: #3d2424;
     --color-success: #6bcf6b;
     --color-success-light: #1f3d1f;
-    --color-info: #5eead4;
-    --color-info-light: #0f2926;
+    --color-info: #e8e2d4;
+    --color-info-light: #242220;
     --color-warning: #ffc966;
     --color-warning-light: #3d3524;
 
-    --color-bg-000: #121817;
-    --color-bg-100: #0e1312;
-    --color-bg-200: #172120;
-    --color-bg-300: #22302e;
-    --color-bg-400: #2d3f3c;
+    --color-bg-000: #141414;
+    --color-bg-100: #0f0f0f;
+    --color-bg-200: #1c1c1c;
+    --color-bg-300: #2a2a2a;
+    --color-bg-400: #3a3a3a;
 
-    --color-border: #22302e;
-    --color-border-hover: #5eead4;
+    --color-border: #2a2a2a;
+    --color-border-hover: #e8e2d4;
 
-    --color-sidebar: #101615;
+    --color-sidebar: #121212;
 
     --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.24);
     --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.36);
