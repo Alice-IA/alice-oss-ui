@@ -348,6 +348,7 @@ export function Sidebar() {
   const skillsOpen = useAppStore((state) => state.view === "skills");
   const filesOpen = useAppStore((state) => state.view === "files");
   const connectorsOpen = useAppStore((state) => state.view === "connectors");
+  const inChat = useAppStore((state) => state.view === "chat");
   const [renaming, setRenaming] = useState<ConversationSummary | null>(null);
   const [resuming, setResuming] = useState<ConversationSummary | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -394,7 +395,14 @@ export function Sidebar() {
   const navRowDisabled = `${navRowBase} text-ink-800 opacity-50 cursor-not-allowed`;
 
   return (
-    <aside className="flex w-[272px] shrink-0 flex-col border-r border-border bg-sidebar">
+    <aside
+      className={`relative z-10 flex w-[272px] shrink-0 flex-col border-r border-border ${inChat ? "" : "bg-sidebar"}`}
+      style={
+        inChat
+          ? { backgroundColor: "color-mix(in srgb, var(--color-sidebar) var(--sidebar-mix), transparent)" }
+          : undefined
+      }
+    >
       <div className={`app-drag shrink-0 ${isMac ? "h-12" : "h-3"}`} />
       <div className="px-2.5">
         <AgentSwitcher />
@@ -413,7 +421,7 @@ export function Sidebar() {
           disabled={!agentId}
           onClick={openMemory}
           aria-pressed={memoryOpen}
-          className={`${navRowBase} disabled:cursor-not-allowed disabled:opacity-50 ${memoryOpen ? "bg-ink-900/8 text-ink-900" : "text-ink-800 hover:bg-ink-900/5"}`}
+          className={`${navRowBase} disabled:cursor-not-allowed disabled:opacity-50 ${memoryOpen ? "bg-accent-subtle font-medium text-ink-900" : "text-ink-800 hover:bg-ink-900/5"}`}
         >
           <MemoryIcon className="h-4 w-4 shrink-0" />
           Memory
@@ -423,7 +431,7 @@ export function Sidebar() {
           disabled={!agentId}
           onClick={openSkills}
           aria-pressed={skillsOpen}
-          className={`${navRowBase} disabled:cursor-not-allowed disabled:opacity-50 ${skillsOpen ? "bg-ink-900/8 text-ink-900" : "text-ink-800 hover:bg-ink-900/5"}`}
+          className={`${navRowBase} disabled:cursor-not-allowed disabled:opacity-50 ${skillsOpen ? "bg-accent-subtle font-medium text-ink-900" : "text-ink-800 hover:bg-ink-900/5"}`}
         >
           <StarIcon className="h-4 w-4 shrink-0" />
           Skills
@@ -433,7 +441,7 @@ export function Sidebar() {
           disabled={!agentId}
           onClick={openSchedules}
           aria-pressed={schedulesOpen}
-          className={`${navRowBase} disabled:cursor-not-allowed disabled:opacity-50 ${schedulesOpen ? "bg-ink-900/8 text-ink-900" : "text-ink-800 hover:bg-ink-900/5"}`}
+          className={`${navRowBase} disabled:cursor-not-allowed disabled:opacity-50 ${schedulesOpen ? "bg-accent-subtle font-medium text-ink-900" : "text-ink-800 hover:bg-ink-900/5"}`}
         >
           <ClockIcon className="h-4 w-4 shrink-0" />
           Schedules
@@ -477,7 +485,7 @@ export function Sidebar() {
               disabled={!agentId}
               onClick={openConnectors}
               aria-pressed={connectorsOpen}
-              className={`${navRowBase} disabled:cursor-not-allowed disabled:opacity-50 ${connectorsOpen ? "bg-ink-900/8 text-ink-900" : "text-ink-800 hover:bg-ink-900/5"}`}
+              className={`${navRowBase} disabled:cursor-not-allowed disabled:opacity-50 ${connectorsOpen ? "bg-accent-subtle font-medium text-ink-900" : "text-ink-800 hover:bg-ink-900/5"}`}
             >
               <PlugIcon className="h-4 w-4 shrink-0" />
               Connectors
@@ -487,7 +495,7 @@ export function Sidebar() {
               disabled={!agentId}
               onClick={openFiles}
               aria-pressed={filesOpen}
-              className={`${navRowBase} disabled:cursor-not-allowed disabled:opacity-50 ${filesOpen ? "bg-ink-900/8 text-ink-900" : "text-ink-800 hover:bg-ink-900/5"}`}
+              className={`${navRowBase} disabled:cursor-not-allowed disabled:opacity-50 ${filesOpen ? "bg-accent-subtle font-medium text-ink-900" : "text-ink-800 hover:bg-ink-900/5"}`}
             >
               <FolderIcon className="h-4 w-4 shrink-0" />
               Files
@@ -497,7 +505,7 @@ export function Sidebar() {
               disabled={!agentId}
               onClick={openArchived}
               aria-pressed={archivedOpen}
-              className={`${navRowBase} disabled:cursor-not-allowed disabled:opacity-50 ${archivedOpen ? "bg-ink-900/8 text-ink-900" : "text-ink-800 hover:bg-ink-900/5"}`}
+              className={`${navRowBase} disabled:cursor-not-allowed disabled:opacity-50 ${archivedOpen ? "bg-accent-subtle font-medium text-ink-900" : "text-ink-800 hover:bg-ink-900/5"}`}
             >
               <HistoryIcon className="h-4 w-4 shrink-0" />
               Archived chats

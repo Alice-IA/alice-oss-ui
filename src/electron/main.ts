@@ -12,7 +12,7 @@ import { execFileSync, execSync } from "node:child_process";
 import { join } from "node:path";
 import { broadcast, registerIpc } from "./ipc.js";
 import { disconnect, initRuntime } from "./libs/runtime.js";
-import { getGeneralSettings } from "./libs/settings.js";
+import { getAppearanceSettings, getGeneralSettings } from "./libs/settings.js";
 import type { AppEvent, LoginItemStatus } from "./types.js";
 import { DEV_URL, getIconPath, getPreloadPath, getUIPath, isAppUrl, isDev } from "./util.js";
 
@@ -220,6 +220,11 @@ function buildTitle(): string {
 }
 
 function createWindow(): void {
+  const appearanceTheme = getAppearanceSettings().theme;
+  nativeTheme.themeSource = appearanceTheme;
+  const isDarkWindow =
+    appearanceTheme === "dark" || (appearanceTheme === "system" && nativeTheme.shouldUseDarkColors);
+
   mainWindow = new BrowserWindow({
     width: 1200,
     height: 800,
@@ -228,7 +233,7 @@ function createWindow(): void {
     show: false,
     icon: getIconPath(),
     autoHideMenuBar: true,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? "#1d1d1d" : "#ffffff",
+    backgroundColor: isDarkWindow ? "#141414" : "#ffffff",
     ...(isMac
       ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 15, y: 18 } }
       : {}),

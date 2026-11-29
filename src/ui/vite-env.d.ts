@@ -3,4 +3,5 @@
 interface Window {
   /** Bridge to the Electron main process, exposed by src/electron/preload.cts. */
   bridge: import("../electron/types").AppBridge;
+  initialAppearance?: import("../electron/types").AppearancePreferences;
 }

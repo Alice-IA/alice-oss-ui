@@ -314,3 +314,82 @@ describe("general settings", () => {
     });
   });
 });
+
+describe("appearance settings", () => {
+  it("returns defaults when nothing is saved", () => {
+    expect(settings.getAppearanceSettings()).toEqual({
+      theme: "system",
+      textSize: "medium",
+      accentColor: null,
+      backgroundPath: null,
+      backgroundBlur: 4,
+      userPicturePath: null,
+    });
+  });
+
+  it("persists theme, textSize, normalized accentColor, and clamped blur across restart", async () => {
+    settings.updateAppearanceSettings({
+      theme: "dark",
+      textSize: "large",
+      accentColor: "#8B5CF6",
+      backgroundBlur: 42,
+    });
+
+    await restart();
+
+    expect(settings.getAppearanceSettings()).toEqual({
+      theme: "dark",
+      textSize: "large",
+      accentColor: "#8b5cf6",
+      backgroundPath: null,
+      backgroundBlur: 20,
+      userPicturePath: null,
+    });
+
+    settings.updateAppearanceSettings({ theme: "system", accentColor: null, backgroundBlur: -3 });
+    await restart();
+    expect(settings.getAppearanceSettings()).toMatchObject({
+      theme: "system",
+      accentColor: null,
+      backgroundBlur: 0,
+    });
+  });
+
+  it("copies background and user picture into userData so moving the original preserves them", async () => {
+    const sourceDir = mkdtempSync(join(tmpdir(), "oss-ui-source-"));
+    try {
+      const bgSrc = join(sourceDir, "wallpaper.png");
+      const avatarSrc = join(sourceDir, "me.jpg");
+      writeFileSync(bgSrc, Buffer.from("fake-png-bytes"));
+      writeFileSync(avatarSrc, Buffer.from("fake-jpg-bytes"));
+
+      const afterBg = settings.copyAppearanceImage("background", bgSrc);
+      const afterAvatar = settings.copyAppearanceImage("user-avatar", avatarSrc);
+
+      expect(afterBg.backgroundPath).toBe(join(userData, "background.png"));
+      expect(afterAvatar.userPicturePath).toBe(join(userData, "user-avatar.jpg"));
+
+      // Remove original files to simulate moving/deleting the user's source files
+      rmSync(bgSrc);
+      rmSync(avatarSrc);
+
+      await restart();
+
+      const prefs = settings.getAppearancePreferences();
+      expect(prefs.backgroundUrl).toBe(`data:image/png;base64,${Buffer.from("fake-png-bytes").toString("base64")}`);
+      expect(prefs.userPictureUrl).toBe(`data:image/jpeg;base64,${Buffer.from("fake-jpg-bytes").toString("base64")}`);
+
+      settings.removeAppearanceImage("background");
+      settings.removeAppearanceImage("user-avatar");
+      await restart();
+      expect(settings.getAppearancePreferences()).toMatchObject({
+        backgroundPath: null,
+        backgroundUrl: null,
+        userPicturePath: null,
+        userPictureUrl: null,
+      });
+    } finally {
+      rmSync(sourceDir, { recursive: true, force: true });
+    }
+  });
+});

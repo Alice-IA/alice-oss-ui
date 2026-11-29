@@ -1,4 +1,8 @@
 import { useEffect, useState } from "react";
+import {
+  ACCENT_SWATCHES,
+  clampBlur,
+} from "../lib/appearance";
 import { useAppStore, type SettingsTab } from "../store";
 import type {
   AppSettings,
@@ -6,9 +10,12 @@ import type {
   GeneralSettingsUpdate,
   SavedConnection,
   SettingsUpdate,
+  TextSize,
+  ThemeMode,
 } from "../types";
+import { UserAvatar } from "./AgentAvatar";
 import { ProvidersPanel } from "./ProvidersPanel";
-import { ArrowLeftIcon, CloseIcon, Spinner } from "./icons";
+import { ArrowLeftIcon, CloseIcon, FolderIcon, Spinner } from "./icons";
 
 const api = window.bridge;
 const isMac = window.bridge.platform === "darwin";
@@ -164,6 +171,252 @@ function GeneralSection() {
       <p className="text-xs text-muted">
         {versionLabel}. Updates download by themselves in the installed app.
       </p>
+    </div>
+  );
+}
+
+function SegmentedControl<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: ReadonlyArray<{ value: T; label: string }>;
+  onChange: (next: T) => void;
+}) {
+  return (
+    <div className="grid gap-2">
+      <span className="text-[13px] font-medium text-ink-700">{label}</span>
+      <div
+        role="radiogroup"
+        aria-label={label}
+        className="grid grid-cols-3 rounded-xl border border-border bg-surface-secondary p-1"
+      >
+        {options.map((option) => {
+          const selected = option.value === value;
+          return (
+            <button
+              key={option.value}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              onClick={() => onChange(option.value)}
+              className={`rounded-lg px-3 py-2 text-[13px] transition-colors ${
+                selected
+                  ? "border border-border bg-surface-tertiary font-semibold text-ink-900 shadow-soft"
+                  : "border border-transparent text-muted hover:text-ink-900"
+              }`}
+            >
+              {option.label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function AppearanceSection() {
+  const prefs = useAppStore((state) => state.appearancePreferences);
+  const loadAppearancePreferences = useAppStore((state) => state.loadAppearancePreferences);
+  const updateAppearancePreferences = useAppStore((state) => state.updateAppearancePreferences);
+  const pickBackgroundImage = useAppStore((state) => state.pickBackgroundImage);
+  const removeBackgroundImage = useAppStore((state) => state.removeBackgroundImage);
+  const pickUserPicture = useAppStore((state) => state.pickUserPicture);
+  const removeUserPicture = useAppStore((state) => state.removeUserPicture);
+
+  useEffect(() => {
+    void loadAppearancePreferences();
+  }, [loadAppearancePreferences]);
+
+  const blur = clampBlur(prefs.backgroundBlur);
+  const isPresetSwatch =
+    prefs.accentColor !== null &&
+    ACCENT_SWATCHES.some((s) => s.hex.toLowerCase() === prefs.accentColor?.toLowerCase());
+  const isCustomAccent = prefs.accentColor !== null && !isPresetSwatch;
+
+  return (
+    <div className="grid gap-7">
+      <h2 className="text-base font-semibold text-ink-900">Appearance</h2>
+
+      <SegmentedControl<ThemeMode>
+        label="Theme"
+        value={prefs.theme}
+        options={[
+          { value: "system", label: "System" },
+          { value: "light", label: "Light" },
+          { value: "dark", label: "Dark" },
+        ]}
+        onChange={(theme) => void updateAppearancePreferences({ theme })}
+      />
+
+      <SegmentedControl<TextSize>
+        label="Text size"
+        value={prefs.textSize}
+        options={[
+          { value: "small", label: "Small" },
+          { value: "medium", label: "Medium" },
+          { value: "large", label: "Large" },
+        ]}
+        onChange={(textSize) => void updateAppearancePreferences({ textSize })}
+      />
+
+      <div className="grid gap-3">
+        <div className="grid gap-0.5">
+          <span className="text-[14px] font-semibold text-ink-900">Theme colour</span>
+          <span className="text-[12px] text-muted">
+            App-wide accent for buttons, links, active items and focus rings.
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => void updateAppearancePreferences({ accentColor: null })}
+            aria-pressed={prefs.accentColor === null}
+            className={`rounded-full border px-3.5 py-1.5 text-[12px] font-medium transition-all ${
+              prefs.accentColor === null
+                ? "border-ink-900 bg-surface-tertiary text-ink-900 ring-2 ring-ink-900/25"
+                : "border-border bg-surface text-ink-800 hover:bg-surface-tertiary"
+            }`}
+          >
+            Alice
+          </button>
+
+          {ACCENT_SWATCHES.map((swatch) => {
+            const selected = prefs.accentColor?.toLowerCase() === swatch.hex.toLowerCase();
+            return (
+              <button
+                key={swatch.id}
+                type="button"
+                aria-label={swatch.label}
+                title={swatch.label}
+                aria-pressed={selected}
+                onClick={() => void updateAppearancePreferences({ accentColor: swatch.hex })}
+                className={`h-7 w-7 shrink-0 rounded-full transition-transform hover:scale-105 ${
+                  selected ? "ring-2 ring-ink-900 ring-offset-2 ring-offset-surface" : ""
+                }`}
+                style={{ backgroundColor: swatch.hex }}
+              />
+            );
+          })}
+
+          <label className="inline-flex cursor-pointer items-center gap-2">
+            <span
+              className={`relative flex h-7 w-12 items-center justify-center rounded-lg border border-border bg-surface-secondary p-1 transition-all ${
+                isCustomAccent ? "ring-2 ring-ink-900 ring-offset-2 ring-offset-surface" : ""
+              }`}
+            >
+              <span
+                className="h-full w-full rounded"
+                style={{
+                  backgroundColor: prefs.accentColor ?? "var(--color-accent)",
+                }}
+              />
+              <input
+                type="color"
+                aria-label="Any colour"
+                value={prefs.accentColor ?? "#8b5cf6"}
+                onChange={(event) =>
+                  void updateAppearancePreferences({ accentColor: event.target.value })
+                }
+                className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+              />
+            </span>
+            <span className="text-[12px] text-muted">Any colour</span>
+          </label>
+        </div>
+      </div>
+
+      <div className="grid gap-3">
+        <div className="flex items-center gap-3.5">
+          <div className="flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-surface-secondary">
+            {prefs.backgroundUrl ? (
+              <img
+                src={prefs.backgroundUrl}
+                alt="Chat background"
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <FolderIcon className="h-5 w-5 text-muted" />
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-[14px] font-semibold text-ink-900">Background</div>
+            <div className="truncate text-[12px] text-muted">
+              A picture behind your chats, blurred so the words stay easy to read.
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-3">
+            {prefs.backgroundUrl && (
+              <button
+                type="button"
+                onClick={() => void removeBackgroundImage()}
+                className="text-[13px] text-muted transition-colors hover:text-ink-900"
+              >
+                Remove
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void pickBackgroundImage()}
+              className="button-secondary px-4 py-1.5 text-[13px]"
+            >
+              {prefs.backgroundUrl ? "Change…" : "Choose…"}
+            </button>
+          </div>
+        </div>
+
+        <div className="grid gap-1.5">
+          <div className="text-[12px] text-muted tabular-nums">Blur · {blur} px</div>
+          <input
+            type="range"
+            aria-label="Background blur"
+            min={0}
+            max={20}
+            step={1}
+            value={blur}
+            onChange={(event) =>
+              void updateAppearancePreferences({ backgroundBlur: Number(event.target.value) })
+            }
+            className="w-full cursor-pointer accent-[var(--color-accent)]"
+          />
+          <div className="flex justify-between text-[11px] text-muted">
+            <span>Sharp</span>
+            <span>Blurred</span>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-3.5">
+        <UserAvatar />
+        <div className="min-w-0 flex-1">
+          <div className="text-[14px] font-semibold text-ink-900">Your picture</div>
+          <div className="text-[12px] text-muted">
+            Shown beside your messages. Stays on this computer.
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-3">
+          {prefs.userPictureUrl && (
+            <button
+              type="button"
+              onClick={() => void removeUserPicture()}
+              className="text-[13px] text-muted transition-colors hover:text-ink-900"
+            >
+              Remove
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void pickUserPicture()}
+            className="button-secondary px-4 py-1.5 text-[13px]"
+          >
+            Choose…
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -651,7 +904,7 @@ export function SettingsView() {
                 aria-current={active ? "page" : undefined}
                 className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
                   active
-                    ? "bg-ink-900/8 font-medium text-ink-900"
+                    ? "bg-accent-subtle font-medium text-ink-900"
                     : "text-muted hover:bg-ink-900/5 hover:text-ink-800"
                 }`}
               >
@@ -670,6 +923,8 @@ export function SettingsView() {
           <div className="mx-auto w-full max-w-3xl px-6 pb-12 pt-6">
             {tab === "general" ? (
               <GeneralSection />
+            ) : tab === "appearance" ? (
+              <AppearanceSection />
             ) : tab === "connection" ? (
               <div className="grid gap-4">
                 <h2 className="text-base font-semibold text-ink-900">Connection</h2>

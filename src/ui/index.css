@@ -59,11 +59,16 @@
   
   /* Sidebar - neutral gray */
   --color-sidebar: #f5f5f5;
+  --sidebar-mix: 85%;
   
   /* Shadows */
   --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.05);
   --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.08);
   --shadow-elevated: 0 8px 32px rgba(0, 0, 0, 0.12);
+}
+
+:root {
+  color-scheme: light;
 }
 
 pre code.hljs {
@@ -180,9 +185,74 @@ input:focus-visible {
   outline: none;
 }
 
-/* Dark mode overrides using CSS custom properties */
+/* Dark mode overrides: explicit [data-theme="dark"] or OS preference when theme is "system" (no data-theme attribute) */
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --color-brand: #e8e2d4;
+  --color-brand-content: #141414;
+  --color-brand-hover: #f2ecdf;
+  --color-brand-light: #242220;
+  --color-brand-light-content: #e8e2d4;
+
+  --color-surface: #141414;
+  --color-surface-secondary: #0f0f0f;
+  --color-surface-tertiary: #1c1c1c;
+  --color-surface-hover: #1c1c1c;
+
+  --color-ink-900: #e8e8e8;
+  --color-ink-800: #cfcfcf;
+  --color-ink-700: #a8a8a8;
+  --color-ink-600: #8a8a8a;
+  --color-ink-500: #6f6f6f;
+  --color-ink-400: #2a2a2a;
+
+  --color-muted: #8a8a8a;
+  --color-muted-light: #6f6f6f;
+
+  --color-accent: #e8e2d4;
+  --color-accent-hover: #f2ecdf;
+  --color-accent-light: #242220;
+  --color-accent-subtle: #2a2724;
+
+  --color-error: #ff6b6b;
+  --color-error-light: #3d2424;
+  --color-success: #6bcf6b;
+  --color-success-light: #1f3d1f;
+  --color-info: #e8e2d4;
+  --color-info-light: #242220;
+  --color-warning: #ffc966;
+  --color-warning-light: #3d3524;
+
+  --color-bg-000: #141414;
+  --color-bg-100: #0f0f0f;
+  --color-bg-200: #1c1c1c;
+  --color-bg-300: #2a2a2a;
+  --color-bg-400: #3a3a3a;
+
+  --color-border: #2a2a2a;
+  --color-border-hover: #e8e2d4;
+
+  --color-sidebar: #121212;
+  --sidebar-mix: 85%;
+
+  --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.24);
+  --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.36);
+  --shadow-elevated: 0 8px 32px rgba(0, 0, 0, 0.48);
+}
+
+[data-theme="dark"] ::-webkit-scrollbar-thumb {
+  background: rgba(214, 214, 214, 0.16);
+}
+
+[data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(214, 214, 214, 0.3);
+}
+
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+
     --color-brand: #e8e2d4;
     --color-brand-content: #141414;
     --color-brand-hover: #f2ecdf;
@@ -228,17 +298,18 @@ input:focus-visible {
     --color-border-hover: #e8e2d4;
 
     --color-sidebar: #121212;
+  --sidebar-mix: 85%;
 
     --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.24);
     --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.36);
     --shadow-elevated: 0 8px 32px rgba(0, 0, 0, 0.48);
   }
 
-  ::-webkit-scrollbar-thumb {
+  :root:not([data-theme]) ::-webkit-scrollbar-thumb {
     background: rgba(214, 214, 214, 0.16);
   }
 
-  ::-webkit-scrollbar-thumb:hover {
+  :root:not([data-theme]) ::-webkit-scrollbar-thumb:hover {
     background: rgba(214, 214, 214, 0.3);
   }
 }

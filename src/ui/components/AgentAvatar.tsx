@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { fallbackUserInitial } from "../lib/appearance";
 import { useAppStore } from "../store";
 
 function colorFor(name: string): string {
@@ -65,6 +66,37 @@ export function AgentAvatar({
       style={{ backgroundColor: colorFor(name) }}
     >
       {initial(name)}
+    </span>
+  );
+}
+
+/**
+ * Local 44px circular avatar for the user. Uses `userPictureUrl` when set,
+ * otherwise falls back to the user's initial (or "Y") on the accent colour.
+ */
+export function UserAvatar({ className = "" }: { className?: string }) {
+  const userPictureUrl = useAppStore((state) => state.appearancePreferences.userPictureUrl);
+  const userName = useAppStore((state) => state.appearancePreferences.userName);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+
+  if (userPictureUrl && userPictureUrl !== failedUrl) {
+    return (
+      <img
+        src={userPictureUrl}
+        alt="You"
+        decoding="async"
+        onError={() => setFailedUrl(userPictureUrl)}
+        className={`h-11 w-11 shrink-0 rounded-full object-cover ${className}`.trim()}
+      />
+    );
+  }
+
+  return (
+    <span
+      aria-label="You"
+      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent text-base font-semibold text-brand-content ${className}`.trim()}
+    >
+      {fallbackUserInitial(userName)}
     </span>
   );
 }

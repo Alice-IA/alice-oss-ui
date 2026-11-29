@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, Notification, shell } from "electron";
 import type { AppEvent, AppRequests, LoginItemStatus } from "./types.js";
 import {
   applyPermissionMode,
@@ -46,15 +46,19 @@ import {
 import { listDirectory, readBinaryFile, readTextFile } from "./libs/files.js";
 import { connectProvider, disconnectProvider, listModels, listProviders } from "./libs/providers.js";
 import {
+  copyAppearanceImage,
   deleteSavedConnection,
+  getAppearancePreferences,
   getConversationCwd,
   getGeneralSettings,
   getSettings,
   listSavedConnections,
   load,
+  removeAppearanceImage,
   save,
   saveCurrentConnection,
   switchSavedConnection,
+  updateAppearanceSettings,
   updateGeneralSettings,
   updateSettings,
 } from "./libs/settings.js";
@@ -216,6 +220,15 @@ async function openImageAttachment(input: {
   if (err) throw new Error(err);
 }
 
+async function pickImageFile(): Promise<string | null> {
+  const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+  const result = await dialog.showOpenDialog(window, {
+    properties: ["openFile"],
+    filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "gif"] }],
+  });
+  return result.canceled ? null : (result.filePaths[0] ?? null);
+}
+
 const handlers: Handlers = {
   getSettings,
   listComputers: () => listComputers(),
@@ -278,6 +291,30 @@ const handlers: Handlers = {
       loginItem,
       appVersion: app.getVersion(),
     };
+  },
+  getAppearancePreferences: () => getAppearancePreferences(),
+  updateAppearancePreferences: (update) => {
+    const next = updateAppearanceSettings(update);
+    if (update.theme) nativeTheme.themeSource = next.theme;
+    return getAppearancePreferences();
+  },
+  pickBackgroundImage: async () => {
+    const file = await pickImageFile();
+    if (file) copyAppearanceImage("background", file);
+    return getAppearancePreferences();
+  },
+  removeBackgroundImage: () => {
+    removeAppearanceImage("background");
+    return getAppearancePreferences();
+  },
+  pickUserPicture: async () => {
+    const file = await pickImageFile();
+    if (file) copyAppearanceImage("user-avatar", file);
+    return getAppearancePreferences();
+  },
+  removeUserPicture: () => {
+    removeAppearanceImage("user-avatar");
+    return getAppearancePreferences();
   },
   markAllConversationsRead: (input) => {
     // Bulk: set the cursor for every listed conversation to its updatedAt
@@ -541,6 +578,14 @@ export function registerIpc(options?: { loginItem?: LoginItemBridge }): void {
   onAdoptionChange((adoption) => broadcast({ type: "remote_adoption", adoption }));
   onHandoverChange((handover) => broadcast({ type: "remote_handover", handover }));
   subscribeAvailableSkills((skills) => broadcast({ type: "skills.updated", skills }));
+  ipcMain.on("app:getAppearanceSync", (event) => {
+    try {
+      validateEventFrame(event.senderFrame);
+      event.returnValue = getAppearancePreferences();
+    } catch {
+      event.returnValue = null;
+    }
+  });
   for (const [name, handler] of Object.entries(handlers)) {
     ipcMain.handle(`app:${name}`, async (event, ...args: unknown[]) => {
       // Errors cross the bridge as data so the renderer sees the real message

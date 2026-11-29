@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { visibleTranscriptRows } from "../lib/rows";
+import { isAgentBlockStart, visibleTranscriptRows } from "../lib/rows";
 import { EMPTY_CHAT, NEW_CHAT, selectCwd, useAppStore } from "../store";
 import type { ChatRow } from "../types";
 import { ApprovalPanel } from "./ApprovalPanel";
@@ -201,18 +201,18 @@ export function ChatView() {
   };
 
   return (
-    <main className="relative flex min-w-0 flex-1 flex-col bg-surface">
+    <main className="relative z-10 flex min-w-0 flex-1 flex-col overflow-hidden">
       <header className="app-drag flex h-12 shrink-0 items-center justify-center border-b border-border px-6">
         <span className="truncate text-sm font-medium text-ink-700">
           {activeId ? title || "New chat" : "New chat"}
         </span>
       </header>
 
-      <div ref={scrollRef} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={scrollRef} onScroll={onScroll} className="relative z-10 min-h-0 flex-1 overflow-y-auto">
         {showPlaceholder ? (
           <Placeholder />
         ) : (
-          <div ref={contentRef} className="mx-auto grid w-full max-w-3xl gap-4 px-6 py-6">
+          <div ref={contentRef} className="mx-auto grid w-full max-w-3xl grid-cols-[minmax(0,1fr)] gap-4 px-6 py-6">
             {loadingFirstPage && (
               <div className="flex justify-center py-8">
                 <Spinner className="h-5 w-5 text-muted" />
@@ -236,6 +236,7 @@ export function ChatView() {
                 cwd={cwd}
                 running={running}
                 active={running && index === visibleRows.length - 1}
+                showAvatar={isAgentBlockStart(visibleRows, index)}
               />
             ))}
             {running && activity && (
@@ -257,7 +258,7 @@ export function ChatView() {
       </div>
 
       {!following && rows.length > 0 && (
-        <div className="pointer-events-none relative h-0">
+        <div className="pointer-events-none relative z-10 h-0">
           <button
             type="button"
             onClick={follow}
@@ -269,15 +270,17 @@ export function ChatView() {
         </div>
       )}
 
-      {approval && (
-        <ApprovalPanel
-          request={approval}
-          queued={chat.approvals.length - 1}
-          cwd={cwd}
-          onDecide={(decision) => respondApproval(approval.requestId, decision)}
-        />
-      )}
-      <Composer disabled={!ready} />
+      <div className="relative z-10">
+        {approval && (
+          <ApprovalPanel
+            request={approval}
+            queued={chat.approvals.length - 1}
+            cwd={cwd}
+            onDecide={(decision) => respondApproval(approval.requestId, decision)}
+          />
+        )}
+        <Composer disabled={!ready} />
+      </div>
     </main>
   );
 }

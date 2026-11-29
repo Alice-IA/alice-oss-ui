@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
-import type { AppBridge, AppEvent, AppRequests } from "./types.js" with { "resolution-mode": "import" };
+import type { AppBridge, AppEvent, AppRequests, AppearancePreferences } from "./types.js" with { "resolution-mode": "import" };
 
 const METHODS = [
   "getSettings",
@@ -47,6 +47,12 @@ const METHODS = [
   "setOsNotifications",
   "getGeneralPreferences",
   "updateGeneralPreferences",
+  "getAppearancePreferences",
+  "updateAppearancePreferences",
+  "pickBackgroundImage",
+  "removeBackgroundImage",
+  "pickUserPicture",
+  "removeUserPicture",
   "getDefaultDirectory",
   "getTargetFolder",
   "setTargetFolder",
@@ -133,6 +139,13 @@ const requests = Object.fromEntries(
   ]),
 );
 
+let initialAppearance: AppearancePreferences | undefined;
+try {
+  initialAppearance = (ipcRenderer.sendSync("app:getAppearanceSync") ?? undefined) as AppearancePreferences | undefined;
+} catch {
+  initialAppearance = undefined;
+}
+
 const bridge = {
   ...requests,
   onEvent: (listener: (event: AppEvent) => void) => {
@@ -146,3 +159,6 @@ const bridge = {
 } as AppBridge;
 
 contextBridge.exposeInMainWorld("bridge", bridge);
+if (initialAppearance) {
+  contextBridge.exposeInMainWorld("initialAppearance", initialAppearance);
+}

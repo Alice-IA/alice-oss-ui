@@ -97,6 +97,24 @@ export function visibleTranscriptRows(
   });
 }
 
+/** Whether a transcript row belongs to the agent side (assistant, reasoning, tool call). */
+export function isAgentRow(row: ChatRow): boolean {
+  return row.kind !== "user";
+}
+
+/**
+ * True when `visibleRows[index]` is the first visible row of a contiguous
+ * agent-side block, so the agent avatar renders once at the top of the block
+ * and survives if earlier rows in the block were hidden by visibility flags.
+ */
+export function isAgentBlockStart(visibleRows: readonly ChatRow[], index: number): boolean {
+  const row = visibleRows[index];
+  if (!row || !isAgentRow(row)) return false;
+  if (index === 0) return true;
+  const prev = visibleRows[index - 1];
+  return !prev || !isAgentRow(prev);
+}
+
 /** Whether the composer's ContextGauge should render for the current turn. */
 export function shouldShowContextGauge(
   showContextGauge: boolean,

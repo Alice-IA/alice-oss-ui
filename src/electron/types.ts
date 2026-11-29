@@ -68,6 +68,33 @@ export type GeneralPreferences = GeneralSettings & {
   appVersion: string;
 };
 
+export type ThemeMode = "system" | "light" | "dark";
+export type TextSize = "small" | "medium" | "large";
+
+export type AppearanceSettings = {
+  theme: ThemeMode;
+  textSize: TextSize;
+  accentColor: string | null;
+  backgroundPath: string | null;
+  backgroundBlur: number;
+  userPicturePath: string | null;
+};
+
+export type AppearanceSettingsUpdate = {
+  theme?: ThemeMode;
+  textSize?: TextSize;
+  accentColor?: string | null;
+  backgroundPath?: string | null;
+  backgroundBlur?: number;
+  userPicturePath?: string | null;
+};
+
+export type AppearancePreferences = AppearanceSettings & {
+  backgroundUrl: string | null;
+  userPictureUrl: string | null;
+  userName: string | null;
+};
+
 import type { ComputerSummary, ComputerSelectorField, ConversationEnv } from "./libs/env.js";
 export type { ComputerSummary, ComputerSelectorField, ConversationEnv };
 /** A saved connection: a named snapshot of the flat connection settings. */
@@ -558,6 +585,12 @@ export type AppRequests = {
   setOsNotifications(input: { enabled: boolean }): boolean;
   getGeneralPreferences(): GeneralPreferences;
   updateGeneralPreferences(update: GeneralSettingsUpdate): GeneralPreferences;
+  getAppearancePreferences(): AppearancePreferences;
+  updateAppearancePreferences(update: AppearanceSettingsUpdate): AppearancePreferences;
+  pickBackgroundImage(): AppearancePreferences;
+  removeBackgroundImage(): AppearancePreferences;
+  pickUserPicture(): AppearancePreferences;
+  removeUserPicture(): AppearancePreferences;
   getDefaultDirectory(input: {
     selector: import("@letta-ai/letta-agent-sdk").ComputerSelector | null;
   }): string;

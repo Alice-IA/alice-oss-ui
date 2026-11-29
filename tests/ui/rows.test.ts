@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  isAgentBlockStart,
   isResolvedAndPermittedToolCall,
   mergeHistory,
   optimisticUserRow,
@@ -258,5 +259,61 @@ describe("general settings gating", () => {
     expect(shouldShowContextGauge(false, 12_000)).toBe(false);
     expect(shouldShowContextGauge(true, null)).toBe(false);
     expect(shouldShowContextGauge(false, null)).toBe(false);
+  });
+});
+
+describe("agent block avatar grouping", () => {
+  it("renders one avatar at the start of each contiguous agent block", () => {
+    const rows: ChatRow[] = [
+      text("user", "u1", "Hello"),
+      text("assistant", "a1", "Plain reply"),
+      text("user", "u2", "Run check"),
+      text("reasoning", "r1", "Thinking"),
+      tool("t1", "complete"),
+      text("assistant", "a2", "All green"),
+    ];
+
+    expect(rows.map((_, i) => isAgentBlockStart(rows, i))).toEqual([
+      false, // u1
+      true,  // a1 (block 1 start)
+      false, // u2
+      true,  // r1 (block 2 start)
+      false, // t1 (same block)
+      false, // a2 (same block)
+    ]);
+  });
+
+  it("keeps the avatar when the first row(s) of a block are hidden by reasoning/tool flags", () => {
+    const completedPermitted: ChatRow = {
+      kind: "tool_call",
+      key: "tool_call:id:t-ok",
+      toolCallId: "t-ok",
+      toolName: "Read",
+      toolInput: { file_path: "a.ts" },
+      status: "complete",
+      result: { content: "ok", isError: false },
+    };
+
+    const rows: ChatRow[] = [
+      text("reasoning", "r0", "Leading hidden reasoning"),
+      completedPermitted,
+      text("assistant", "a0", "First visible reply"),
+      text("user", "u1", "Next question"),
+      text("reasoning", "r1", "Hidden thought"),
+      completedPermitted,
+      text("assistant", "a1", "Second visible reply"),
+    ];
+
+    const visible = visibleTranscriptRows(rows, {
+      showReasoning: false,
+      showToolExecutions: false,
+    });
+
+    expect(visible.map((row) => row.key)).toEqual(["a0", "u1", "a1"]);
+    expect(visible.map((_, i) => isAgentBlockStart(visible, i))).toEqual([
+      true,  // a0 at index 0 survives hidden r0 + t-ok
+      false, // u1
+      true,  // a1 after u1 survives hidden r1 + t-ok
+    ]);
   });
 });

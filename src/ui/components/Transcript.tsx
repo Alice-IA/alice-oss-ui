@@ -1,7 +1,9 @@
 import { memo, useState } from "react";
 import { relativeToFolder, toolLabel, toolSummary } from "../lib/format";
 import MDContent from "../render/markdown";
+import { useAppStore } from "../store";
 import type { ChatRow, ChatTextRow, ChatToolRow } from "../types";
+import { AgentAvatar, UserAvatar } from "./AgentAvatar";
 import { CheckIcon, ChevronRightIcon, CloseIcon, Spinner } from "./icons";
 
 const UserMessage = ({ row }: { row: ChatTextRow }) => {
@@ -9,8 +11,8 @@ const UserMessage = ({ row }: { row: ChatTextRow }) => {
   const missingCount = row.missingAttachmentCount ?? 0;
 
   return (
-    <div className="flex justify-end">
-      <div className="max-w-[85%] rounded-2xl bg-surface-tertiary px-4 py-2.5 text-ink-900">
+    <div className="flex min-w-0 items-start justify-end gap-3">
+      <div className="min-w-0 max-w-[calc(85%-3.5rem)] rounded-2xl bg-surface-tertiary px-4 py-2.5 text-ink-900">
         {row.text && <div className="whitespace-pre-wrap break-words">{row.text}</div>}
         {attachments.length > 0 && (
           <div className={`${row.text ? "mt-2 " : ""}flex max-w-[408px] flex-wrap gap-2`}>
@@ -57,34 +59,63 @@ const UserMessage = ({ row }: { row: ChatTextRow }) => {
           </div>
         )}
       </div>
+      <UserAvatar />
     </div>
   );
 };
 
-const AssistantMessage = ({ row }: { row: ChatTextRow }) => (
-  <div className="min-w-0 break-words">
-    <MDContent text={row.text} />
+function AgentRowAvatar() {
+  const agentId = useAppStore((state) => state.agentId) ?? "";
+  const agentName = useAppStore(
+    (state) => state.agents.find((agent) => agent.id === state.agentId)?.name ?? "Alice",
+  );
+  return <AgentAvatar id={agentId} name={agentName} size="md" />;
+}
+
+function AgentAvatarSlot({ visible }: { visible: boolean }) {
+  return visible ? <AgentRowAvatar /> : <span className="w-8 shrink-0" aria-hidden="true" />;
+}
+
+const AssistantMessage = ({ row, showAvatar }: { row: ChatTextRow; showAvatar: boolean }) => (
+  <div className="flex min-w-0 items-start justify-start gap-3">
+    <AgentAvatarSlot visible={showAvatar} />
+    <div className="min-w-0 max-w-[calc(85%-3.5rem)] rounded-2xl bg-surface-tertiary px-4 py-2.5 text-ink-900">
+      <div className="min-w-0 break-words">
+        <MDContent text={row.text} />
+      </div>
+    </div>
   </div>
 );
 
-function Reasoning({ row, active }: { row: ChatTextRow; active: boolean }) {
+function Reasoning({
+  row,
+  active,
+  showAvatar,
+}: {
+  row: ChatTextRow;
+  active: boolean;
+  showAvatar: boolean;
+}) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="text-sm">
-      <button
-        type="button"
-        onClick={() => setOpen(!open)}
-        aria-expanded={open}
-        className="flex items-center gap-1.5 text-muted hover:text-ink-700 transition-colors"
-      >
-        <ChevronRightIcon className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-90" : ""}`} />
-        <span className={active ? "animate-pulse" : ""}>{active ? "Thinking" : "Thought"}</span>
-      </button>
-      {open && (
-        <div className="mt-2 whitespace-pre-wrap break-words border-l-2 border-border pl-3 text-ink-600">
-          {row.text}
-        </div>
-      )}
+    <div className="flex min-w-0 items-start gap-3">
+      <AgentAvatarSlot visible={showAvatar} />
+      <div className="min-w-0 flex-1 text-sm">
+        <button
+          type="button"
+          onClick={() => setOpen(!open)}
+          aria-expanded={open}
+          className="flex items-center gap-1.5 text-muted hover:text-ink-700 transition-colors"
+        >
+          <ChevronRightIcon className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-90" : ""}`} />
+          <span className={active ? "animate-pulse" : ""}>{active ? "Thinking" : "Thought"}</span>
+        </button>
+        {open && (
+          <div className="mt-2 whitespace-pre-wrap break-words border-l-2 border-border pl-3 text-ink-600">
+            {row.text}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -105,42 +136,55 @@ function ToolStatus({ row, running }: { row: ChatToolRow; running: boolean }) {
   );
 }
 
-function ToolCall({ row, running, cwd }: { row: ChatToolRow; running: boolean; cwd: string }) {
+function ToolCall({
+  row,
+  running,
+  cwd,
+  showAvatar,
+}: {
+  row: ChatToolRow;
+  running: boolean;
+  cwd: string;
+  showAvatar: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const summary = relativeToFolder(toolSummary(row.toolInput), cwd);
   const hasInput = Object.keys(row.toolInput).length > 0;
 
   return (
-    <div className="overflow-hidden rounded-xl border border-border bg-surface-secondary text-sm">
-      <button
-        type="button"
-        onClick={() => setOpen(!open)}
-        aria-expanded={open}
-        className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-surface-tertiary transition-colors"
-      >
-        <ToolStatus row={row} running={running} />
-        <span className="shrink-0 font-medium text-ink-800">{toolLabel(row.toolName)}</span>
-        <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted">{summary}</span>
-        <ChevronRightIcon
-          className={`h-3.5 w-3.5 shrink-0 text-muted transition-transform ${open ? "rotate-90" : ""}`}
-        />
-      </button>
-      {open && (
-        <div className="grid gap-2 border-t border-border px-3 py-2.5">
-          {hasInput && (
-            <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-ink-700">
-              {JSON.stringify(row.toolInput, null, 2)}
-            </pre>
-          )}
-          {row.result && (
-            <pre
-              className={`max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-surface-tertiary p-2.5 font-mono text-xs ${row.result.isError ? "text-error" : "text-ink-700"}`}
-            >
-              {row.result.content || "(no output)"}
-            </pre>
-          )}
-        </div>
-      )}
+    <div className="flex min-w-0 items-start gap-3">
+      <AgentAvatarSlot visible={showAvatar} />
+      <div className="min-w-0 flex-1 overflow-hidden rounded-xl border border-border bg-surface-secondary text-sm">
+        <button
+          type="button"
+          onClick={() => setOpen(!open)}
+          aria-expanded={open}
+          className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-surface-tertiary transition-colors"
+        >
+          <ToolStatus row={row} running={running} />
+          <span className="shrink-0 font-medium text-ink-800">{toolLabel(row.toolName)}</span>
+          <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted">{summary}</span>
+          <ChevronRightIcon
+            className={`h-3.5 w-3.5 shrink-0 text-muted transition-transform ${open ? "rotate-90" : ""}`}
+          />
+        </button>
+        {open && (
+          <div className="grid gap-2 border-t border-border px-3 py-2.5">
+            {hasInput && (
+              <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-ink-700">
+                {JSON.stringify(row.toolInput, null, 2)}
+              </pre>
+            )}
+            {row.result && (
+              <pre
+                className={`max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-surface-tertiary p-2.5 font-mono text-xs ${row.result.isError ? "text-error" : "text-ink-700"}`}
+              >
+                {row.result.content || "(no output)"}
+              </pre>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -154,21 +198,24 @@ export const TranscriptRow = memo(function TranscriptRow({
   active,
   running,
   cwd,
+  showAvatar = true,
 }: {
   row: ChatRow;
   active: boolean;
   running: boolean;
   /** The chat's working folder, used to shorten the paths tools report. */
   cwd: string;
+  /** True on the first visible row of an agent-side block. */
+  showAvatar?: boolean;
 }) {
   switch (row.kind) {
     case "user":
       return <UserMessage row={row} />;
     case "assistant":
-      return <AssistantMessage row={row} />;
+      return <AssistantMessage row={row} showAvatar={showAvatar} />;
     case "reasoning":
-      return <Reasoning row={row} active={active} />;
+      return <Reasoning row={row} active={active} showAvatar={showAvatar} />;
     case "tool_call":
-      return <ToolCall row={row} running={running} cwd={cwd} />;
+      return <ToolCall row={row} running={running} cwd={cwd} showAvatar={showAvatar} />;
   }
 });

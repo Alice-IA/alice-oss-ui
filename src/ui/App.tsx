@@ -12,6 +12,7 @@ import { NewAgentDialog } from "./components/NewAgentDialog";
 import { SettingsView } from "./components/SettingsView";
 import { Sidebar } from "./components/Sidebar";
 import { CloseIcon } from "./components/icons";
+import { TEXT_SIZE_ZOOM, applyAppearanceToDocument, backgroundScrimOpacity, clampBlur } from "./lib/appearance";
 import { useAppStore } from "./store";
 
 const NOTICE_TIMEOUT_MS = 8_000;
@@ -49,6 +50,12 @@ export default function App() {
   const view = useAppStore((state) => state.view);
   // Keyed by agent so switching agents starts the memory view fresh.
   const agentId = useAppStore((state) => state.agentId);
+  const theme = useAppStore((state) => state.appearancePreferences.theme);
+  const accentColor = useAppStore((state) => state.appearancePreferences.accentColor);
+  const textSize = useAppStore((state) => state.appearancePreferences.textSize);
+  const backgroundUrl = useAppStore((state) => state.appearancePreferences.backgroundUrl);
+  const backgroundBlur = useAppStore((state) => state.appearancePreferences.backgroundBlur);
+  const zoom = TEXT_SIZE_ZOOM[textSize] ?? 1;
 
   // Full-window settings views own the whole window (no app sidebar).
   const fullWindow = view === "settings" || view === "agentSettings";
@@ -63,8 +70,45 @@ export default function App() {
     return unsubscribe;
   }, []);
 
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const sync = () => applyAppearanceToDocument({ theme, accentColor }, media.matches);
+    sync();
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, [theme, accentColor]);
+
   return (
-    <div className="flex h-screen overflow-hidden bg-surface text-ink-900">
+    <div
+      className="relative flex overflow-hidden bg-surface text-ink-900"
+      style={
+        zoom === 1
+          ? { height: "100vh", width: "100vw" }
+          : { zoom, height: `calc(100vh / ${zoom})`, width: `calc(100vw / ${zoom})` }
+      }
+    >
+      {view === "chat" && backgroundUrl && (
+        <>
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+            <div
+              className="h-full w-full scale-105 bg-cover bg-center"
+              style={{
+                backgroundImage: `url("${backgroundUrl}")`,
+                filter: `blur(${clampBlur(backgroundBlur)}px)`,
+              }}
+            />
+          </div>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 left-[272px] right-0"
+            style={{
+              backgroundColor: "var(--color-surface)",
+              opacity: backgroundScrimOpacity(backgroundBlur),
+            }}
+          />
+        </>
+      )}
       {!fullWindow && <Sidebar />}
       {view === "memory" ? (
         <MemoryView key={agentId} />

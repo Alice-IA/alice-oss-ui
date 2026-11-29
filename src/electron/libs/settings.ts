@@ -1,8 +1,11 @@
 import { app, safeStorage } from "electron";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
 import type {
+  AppearancePreferences,
+  AppearanceSettings,
+  AppearanceSettingsUpdate,
   AppSettings,
   BackendKind,
   GeneralSettings,
@@ -10,6 +13,8 @@ import type {
   PermissionMode,
   SavedConnection,
   SettingsUpdate,
+  TextSize,
+  ThemeMode,
 } from "../types.js";
 
 /**
@@ -73,6 +78,13 @@ export type StoredSettings = {
   savedConnections?: SavedConnection[];
   /** Local metadata for schedules created as heartbeats (server cron_add has no kind field). */
   scheduleKinds?: Record<string, { kind: "heartbeat" }>;
+  /** Appearance settings (local to this machine). */
+  theme?: ThemeMode;
+  textSize?: TextSize;
+  accentColor?: string;
+  backgroundPath?: string;
+  backgroundBlur?: number;
+  userPicturePath?: string;
 };
 
 export type ConnectionConfig = {
@@ -452,4 +464,144 @@ export function setScheduleKind(
   }
   save({ ...stored, scheduleKinds: next });
   return next;
+}
+
+const THEME_MODES: ThemeMode[] = ["system", "light", "dark"];
+const TEXT_SIZES: TextSize[] = ["small", "medium", "large"];
+const IMAGE_MIME_BY_EXT: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+};
+
+export const DEFAULT_APPEARANCE_SETTINGS: AppearanceSettings = {
+  theme: "system",
+  textSize: "medium",
+  accentColor: null,
+  backgroundPath: null,
+  backgroundBlur: 4,
+  userPicturePath: null,
+};
+
+export function clampBackgroundBlur(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return DEFAULT_APPEARANCE_SETTINGS.backgroundBlur;
+  }
+  return Math.min(20, Math.max(0, Math.round(value)));
+}
+
+export function normalizeAccentColor(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return /^#[0-9a-fA-F]{6}$/.test(trimmed) ? trimmed.toLowerCase() : null;
+}
+
+export function getAppearanceSettings(): AppearanceSettings {
+  const stored = load();
+  return {
+    theme: stored.theme && THEME_MODES.includes(stored.theme) ? stored.theme : DEFAULT_APPEARANCE_SETTINGS.theme,
+    textSize:
+      stored.textSize && TEXT_SIZES.includes(stored.textSize)
+        ? stored.textSize
+        : DEFAULT_APPEARANCE_SETTINGS.textSize,
+    accentColor: normalizeAccentColor(stored.accentColor),
+    backgroundPath: stored.backgroundPath || null,
+    backgroundBlur: clampBackgroundBlur(stored.backgroundBlur),
+    userPicturePath: stored.userPicturePath || null,
+  };
+}
+
+export function updateAppearanceSettings(update: AppearanceSettingsUpdate): AppearanceSettings {
+  const next: StoredSettings = { ...load() };
+  if (update.theme && THEME_MODES.includes(update.theme)) {
+    next.theme = update.theme;
+  }
+  if (update.textSize && TEXT_SIZES.includes(update.textSize)) {
+    next.textSize = update.textSize;
+  }
+  if (update.accentColor !== undefined) {
+    const normalized = normalizeAccentColor(update.accentColor);
+    if (normalized) next.accentColor = normalized;
+    else delete next.accentColor;
+  }
+  if (update.backgroundPath !== undefined) {
+    if (update.backgroundPath) next.backgroundPath = update.backgroundPath;
+    else delete next.backgroundPath;
+  }
+  if (update.backgroundBlur !== undefined) {
+    next.backgroundBlur = clampBackgroundBlur(update.backgroundBlur);
+  }
+  if (update.userPicturePath !== undefined) {
+    if (update.userPicturePath) next.userPicturePath = update.userPicturePath;
+    else delete next.userPicturePath;
+  }
+  save(next);
+  return getAppearanceSettings();
+}
+
+function removeAppearanceFiles(kind: "background" | "user-avatar", existingPath?: string | null): void {
+  const dir = app.getPath("userData");
+  for (const ext of Object.keys(IMAGE_MIME_BY_EXT)) {
+    const candidate = join(dir, `${kind}${ext}`);
+    try {
+      if (existsSync(candidate)) rmSync(candidate, { force: true });
+    } catch {
+      // ignore cleanup failures
+    }
+  }
+  if (existingPath && existsSync(existingPath)) {
+    try {
+      rmSync(existingPath, { force: true });
+    } catch {
+      // ignore cleanup failures
+    }
+  }
+}
+
+export function copyAppearanceImage(kind: "background" | "user-avatar", sourcePath: string): AppearanceSettings {
+  const rawExt = extname(sourcePath).toLowerCase();
+  const ext = rawExt in IMAGE_MIME_BY_EXT ? rawExt : ".png";
+  const dir = app.getPath("userData");
+  mkdirSync(dir, { recursive: true });
+  const current = getAppearanceSettings();
+  const prevPath = kind === "background" ? current.backgroundPath : current.userPicturePath;
+  removeAppearanceFiles(kind, prevPath);
+  const destPath = join(dir, `${kind}${ext}`);
+  copyFileSync(sourcePath, destPath);
+  return updateAppearanceSettings(
+    kind === "background" ? { backgroundPath: destPath } : { userPicturePath: destPath },
+  );
+}
+
+export function removeAppearanceImage(kind: "background" | "user-avatar"): AppearanceSettings {
+  const current = getAppearanceSettings();
+  const prevPath = kind === "background" ? current.backgroundPath : current.userPicturePath;
+  removeAppearanceFiles(kind, prevPath);
+  return updateAppearanceSettings(
+    kind === "background" ? { backgroundPath: null } : { userPicturePath: null },
+  );
+}
+
+export function readAppearanceImageUrl(filePath: string | null): string | null {
+  if (!filePath || !existsSync(filePath)) return null;
+  try {
+    const ext = extname(filePath).toLowerCase();
+    const mime = IMAGE_MIME_BY_EXT[ext] ?? "image/png";
+    const data = readFileSync(filePath).toString("base64");
+    return `data:${mime};base64,${data}`;
+  } catch {
+    return null;
+  }
+}
+
+export function getAppearancePreferences(): AppearancePreferences {
+  const settings = getAppearanceSettings();
+  return {
+    ...settings,
+    backgroundUrl: readAppearanceImageUrl(settings.backgroundPath),
+    userPictureUrl: readAppearanceImageUrl(settings.userPicturePath),
+    userName: null,
+  };
 }

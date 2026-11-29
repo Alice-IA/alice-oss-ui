@@ -1,4 +1,10 @@
 import { create } from "zustand";
+import {
+  DEFAULT_APPEARANCE_PREFERENCES,
+  applyAppearanceToDocument,
+  readCachedAppearance,
+  writeCachedAppearance,
+} from "./lib/appearance";
 import { classifyFilePath, imageMimeType, isUtf8DecodeError } from "./lib/files";
 import { mergeHistory, optimisticUserRow, rowIdentity, upsertRows } from "./lib/rows";
 import type {
@@ -6,6 +12,8 @@ import type {
   AgentSummary,
   AgentUpdate,
   AppEvent,
+  AppearancePreferences,
+  AppearanceSettingsUpdate,
   AppSettings,
   ApprovalDecision,
   AvailableSkill,
@@ -317,6 +325,7 @@ type AppState = {
   pendingFirstMessage: ChatTextRow | null;
   notice: string | null;
   settingsTab: SettingsTab;
+  appearancePreferences: AppearancePreferences;
   newAgentOpen: boolean;
 
   bootstrap: () => Promise<void>;
@@ -384,6 +393,12 @@ type AppState = {
   closeSettings: () => void;
   loadGeneralPreferences: () => Promise<void>;
   updateGeneralPreferences: (update: GeneralSettingsUpdate) => Promise<void>;
+  loadAppearancePreferences: () => Promise<void>;
+  updateAppearancePreferences: (update: AppearanceSettingsUpdate) => Promise<void>;
+  pickBackgroundImage: () => Promise<void>;
+  removeBackgroundImage: () => Promise<void>;
+  pickUserPicture: () => Promise<void>;
+  removeUserPicture: () => Promise<void>;
   reconnect: () => void;
   pickCwd: () => Promise<void>;
   setCwd: (cwd: string) => void;
@@ -508,6 +523,14 @@ const CLEARED = {
   pendingFirstMessage: null,
 } satisfies Partial<AppState>;
 
+function initialAppearanceState(): AppearancePreferences {
+  if (typeof window !== "undefined" && window.initialAppearance) {
+    return window.initialAppearance;
+  }
+  const cached = readCachedAppearance();
+  return cached ? { ...DEFAULT_APPEARANCE_PREFERENCES, ...cached } : DEFAULT_APPEARANCE_PREFERENCES;
+}
+
 export const useAppStore = create<AppState>((set, get) => ({
   settings: null,
   connection: null,
@@ -521,12 +544,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   notice: null,
   settingsTab: "general",
   generalPreferences: DEFAULT_GENERAL_PREFERENCES,
+  appearancePreferences: initialAppearanceState(),
   newAgentOpen: false,
 
   bootstrap: async () => {
     const [settings, connection] = await Promise.all([api.getSettings(), api.getConnection()]);
     set({ settings });
     void get().loadGeneralPreferences();
+    void get().loadAppearancePreferences();
     get().handleEvent({ type: "connection", state: connection });
     // Close the publish-before-subscribe window: the ready event can fire
     // BETWEEN the snapshot above and this line (subscription is attached
@@ -2041,6 +2066,75 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (saved) set({ generalPreferences: saved });
     } catch (error) {
       set({ generalPreferences: previous, notice: errorMessage(error) });
+    }
+  },
+
+  loadAppearancePreferences: async () => {
+    try {
+      const prefs = await api.getAppearancePreferences();
+      if (prefs) {
+        set({ appearancePreferences: prefs });
+        applyAppearanceToDocument(prefs);
+        writeCachedAppearance(prefs);
+      }
+    } catch {
+      // Keep current/default preferences if bridge method is unavailable.
+    }
+  },
+
+  updateAppearancePreferences: async (update) => {
+    const previous = get().appearancePreferences;
+    const optimistic = { ...previous, ...update };
+    set({ appearancePreferences: optimistic });
+    applyAppearanceToDocument(optimistic);
+    writeCachedAppearance(optimistic);
+    try {
+      const saved = await api.updateAppearancePreferences(update);
+      if (saved) {
+        set({ appearancePreferences: saved });
+        applyAppearanceToDocument(saved);
+        writeCachedAppearance(saved);
+      }
+    } catch (error) {
+      set({ appearancePreferences: previous, notice: errorMessage(error) });
+      applyAppearanceToDocument(previous);
+      writeCachedAppearance(previous);
+    }
+  },
+
+  pickBackgroundImage: async () => {
+    try {
+      const saved = await api.pickBackgroundImage();
+      if (saved) set({ appearancePreferences: saved });
+    } catch (error) {
+      set({ notice: errorMessage(error) });
+    }
+  },
+
+  removeBackgroundImage: async () => {
+    try {
+      const saved = await api.removeBackgroundImage();
+      if (saved) set({ appearancePreferences: saved });
+    } catch (error) {
+      set({ notice: errorMessage(error) });
+    }
+  },
+
+  pickUserPicture: async () => {
+    try {
+      const saved = await api.pickUserPicture();
+      if (saved) set({ appearancePreferences: saved });
+    } catch (error) {
+      set({ notice: errorMessage(error) });
+    }
+  },
+
+  removeUserPicture: async () => {
+    try {
+      const saved = await api.removeUserPicture();
+      if (saved) set({ appearancePreferences: saved });
+    } catch (error) {
+      set({ notice: errorMessage(error) });
     }
   },
 
