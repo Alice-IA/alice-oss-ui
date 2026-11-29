@@ -3,7 +3,7 @@ import {
   type LettaConversationMessage,
   type TranscriptRow,
 } from "@letta-ai/letta-agent-sdk";
-import type { ChatRow } from "../types.js";
+import type { ChatAttachment, ChatRow } from "../types.js";
 
 /**
  * Projection from the SDK's transcript rows to what the renderer draws.
@@ -22,6 +22,147 @@ const HEARTBEAT_OK_TOKEN = "HEARTBEAT_OK";
  * blocks. They are part of the prompt, not something the user typed.
  */
 const SYSTEM_REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>\s*/g;
+const ATTACHED_IMAGE_PATTERN =
+  "<attached[-_]image(?:\\s+(?:\"[^\"]*\"|'[^']*'|[^>\"'])*)?(?:\\s*\\/>|\\s*>(?:\\s*<\\/attached[-_]image\\s*>)?)";
+const ATTACHED_IMAGE_LINE = new RegExp(
+  `^[ \\t]*(?:${ATTACHED_IMAGE_PATTERN}[ \\t]*)+(?:\\r?\\n|$)`,
+  "gim",
+);
+const ATTACHED_IMAGE_INLINE = new RegExp(`[ \\t]*${ATTACHED_IMAGE_PATTERN}[ \\t]*`, "gi");
+const ATTACHED_IMAGE_COUNT = new RegExp(ATTACHED_IMAGE_PATTERN, "gi");
+
+function cleanUserText(raw: string): string {
+  return raw
+    .replace(SYSTEM_REMINDER, "")
+    .replace(ATTACHED_IMAGE_LINE, "")
+    .replace(ATTACHED_IMAGE_INLINE, (match, offset: number, source: string) => {
+      const before = offset > 0 ? source[offset - 1] : "\n";
+      const after = offset + match.length < source.length ? source[offset + match.length] : "\n";
+      return before !== "\n" && before !== "\r" && after !== "\n" && after !== "\r" ? " " : "";
+    })
+    .replace(/\r\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function countAttachmentMarkers(raw: string): number {
+  return raw.match(ATTACHED_IMAGE_COUNT)?.length ?? 0;
+}
+
+function extensionForMediaType(mediaType: string): string {
+  switch (mediaType.toLowerCase()) {
+    case "image/png":
+      return "png";
+    case "image/webp":
+      return "webp";
+    case "image/gif":
+      return "gif";
+    default:
+      return "jpg";
+  }
+}
+
+function imageDimensionsFromBase64(data: string): { width: number; height: number } | undefined {
+  try {
+    const bytes = Buffer.from(data, "base64");
+    if (bytes.length >= 24 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+      const width = bytes.readUInt32BE(16);
+      const height = bytes.readUInt32BE(20);
+      return width > 0 && height > 0 ? { width, height } : undefined;
+    }
+    if (bytes.length >= 10 && bytes.toString("ascii", 0, 4) === "GIF8") {
+      const width = bytes.readUInt16LE(6);
+      const height = bytes.readUInt16LE(8);
+      return width > 0 && height > 0 ? { width, height } : undefined;
+    }
+    if (bytes.length >= 30 && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP") {
+      const chunk = bytes.toString("ascii", 12, 16);
+      if (chunk === "VP8 " && bytes[23] === 0x9d && bytes[24] === 0x01 && bytes[25] === 0x2a) {
+        const width = bytes.readUInt16LE(26) & 0x3fff;
+        const height = bytes.readUInt16LE(28) & 0x3fff;
+        return width > 0 && height > 0 ? { width, height } : undefined;
+      }
+      if (chunk === "VP8L" && bytes[20] === 0x2f) {
+        const bits = bytes.readUInt32LE(21);
+        const width = (bits & 0x3fff) + 1;
+        const height = ((bits >> 14) & 0x3fff) + 1;
+        return width > 0 && height > 0 ? { width, height } : undefined;
+      }
+      if (chunk === "VP8X") {
+        const width = bytes.readUIntLE(24, 3) + 1;
+        const height = bytes.readUIntLE(27, 3) + 1;
+        return width > 0 && height > 0 ? { width, height } : undefined;
+      }
+    }
+    if (bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+      let offset = 2;
+      while (offset + 3 < bytes.length) {
+        if (bytes[offset] !== 0xff) {
+          offset += 1;
+          continue;
+        }
+        while (offset + 1 < bytes.length && bytes[offset + 1] === 0xff) {
+          offset += 1;
+        }
+        if (offset + 1 >= bytes.length) break;
+        const marker = bytes[offset + 1]!;
+        if (marker === 0xd9 || marker === 0xda) break;
+        const isSof =
+          marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+        if (isSof) {
+          if (offset + 8 >= bytes.length) break;
+          const height = bytes.readUInt16BE(offset + 5);
+          const width = bytes.readUInt16BE(offset + 7);
+          return width > 0 && height > 0 ? { width, height } : undefined;
+        }
+        if ((marker >= 0xd0 && marker <= 0xd9) || marker === 0x01 || marker === 0x00) {
+          offset += 2;
+          continue;
+        }
+        const segLen = bytes.readUInt16BE(offset + 2);
+        if (segLen < 2) break;
+        offset += 2 + segLen;
+      }
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+function extractAttachmentsFromContent(content: unknown, keyPrefix: string): ChatAttachment[] {
+  if (!Array.isArray(content)) return [];
+  const attachments: ChatAttachment[] = [];
+  for (const item of content) {
+    const part = asRecord(item);
+    if (!part || part.type !== "image") continue;
+    const source = asRecord(part.source);
+    if (!source) continue;
+    let mediaType: string | undefined;
+    let data: string | undefined;
+    if (source.type === "base64" && typeof source.data === "string" && source.data.length > 0) {
+      mediaType =
+        typeof source.media_type === "string" && source.media_type ? source.media_type : "image/jpeg";
+      data = source.data;
+    } else if (source.type === "url" && typeof source.url === "string") {
+      const match = /^data:([^;,]+);base64,(.+)$/i.exec(source.url);
+      if (match) {
+        mediaType = match[1];
+        data = match[2];
+      }
+    }
+    if (!mediaType || !data) continue;
+    const dims = imageDimensionsFromBase64(data);
+    attachments.push({
+      id: `${keyPrefix}-att-${attachments.length}`,
+      name: `image-${attachments.length + 1}.${extensionForMediaType(mediaType)}`,
+      data,
+      mediaType,
+      ...(dims ? { width: dims.width, height: dims.height } : {}),
+    });
+  }
+  return attachments;
+}
 
 function clip(text: string): string {
   if (text.length <= MAX_TOOL_OUTPUT_CHARS) return text;
@@ -46,7 +187,7 @@ export function toChatRow(row: TranscriptRow): ChatRow {
   return {
     kind: row.kind,
     key: row.key,
-    text: row.kind === "user" ? row.text.replace(SYSTEM_REMINDER, "").trim() : row.text,
+    text: row.kind === "user" ? cleanUserText(row.text) : row.text,
     ...(row.otid ? { otid: row.otid } : {}),
   };
 }
@@ -86,9 +227,50 @@ function deniedToolCallIds(messages: readonly LettaConversationMessage[]): Set<s
   return denied;
 }
 
+function hasTextPart(content: unknown): boolean {
+  if (typeof content === "string") return content.length > 0;
+  if (Array.isArray(content)) {
+    return content.some((part) => {
+      if (typeof part === "string") return part.length > 0;
+      const record = asRecord(part);
+      return typeof record?.text === "string" && record.text.length > 0;
+    });
+  }
+  return typeof asRecord(content)?.text === "string";
+}
+
 /** Project a persisted history page (newest first) into renderer rows. */
 export function projectHistory(messages: readonly LettaConversationMessage[]): ChatRow[] {
-  const rows = createTranscriptAccumulator().rebase(messages, { order: "desc" });
+  const userAttachments = new Map<string, ChatAttachment[]>();
+  const normalizedMessages: LettaConversationMessage[] = [];
+
+  for (const message of [...messages].reverse()) {
+    const record = asRecord(message);
+    if (record?.message_type !== "user_message") {
+      normalizedMessages.push(message);
+      continue;
+    }
+    const otid = typeof record.otid === "string" && record.otid ? record.otid : undefined;
+    const id = typeof record.id === "string" && record.id ? record.id : undefined;
+    const identity = otid ? `user:otid:${otid}` : id ? `user:uuid:${id}` : undefined;
+    if (identity) {
+      const attachments = extractAttachmentsFromContent(record.content, identity);
+      if (attachments.length > 0) {
+        userAttachments.set(identity, attachments);
+        if (!hasTextPart(record.content) && Array.isArray(record.content)) {
+          normalizedMessages.push({
+            ...record,
+            content: [...record.content, { type: "text", text: " " }],
+          } as unknown as LettaConversationMessage);
+          continue;
+        }
+      }
+    }
+    normalizedMessages.push(message);
+  }
+  normalizedMessages.reverse();
+
+  const rows = createTranscriptAccumulator().rebase(normalizedMessages, { order: "desc" });
   const denied = deniedToolCallIds(messages);
 
   const projected: ChatRow[] = [];
@@ -100,15 +282,30 @@ export function projectHistory(messages: readonly LettaConversationMessage[]): C
           ? { ...row, status: "complete", result: { content: "Denied", isError: true } }
           : row,
       );
-    } else if (row.text) {
+      continue;
+    }
+
+    const attachments = row.kind === "user" ? userAttachments.get(rowIdentity(row)) : undefined;
+    const missingAttachmentCount =
+      source.kind === "user" && !attachments?.length ? countAttachmentMarkers(source.text) : 0;
+
+    if (
+      row.text ||
+      (row.kind === "user" && ((attachments?.length ?? 0) > 0 || missingAttachmentCount > 0))
+    ) {
       const hasAttachments =
-        "attachments" in source &&
-        Array.isArray((source as { attachments?: unknown[] }).attachments) &&
-        (source as { attachments: unknown[] }).attachments.length > 0;
+        (attachments?.length ?? 0) > 0 ||
+        ("attachments" in source &&
+          Array.isArray((source as { attachments?: unknown[] }).attachments) &&
+          (source as { attachments: unknown[] }).attachments.length > 0);
       if (row.kind === "assistant" && !hasAttachments && row.text.trim() === HEARTBEAT_OK_TOKEN) {
         continue;
       }
-      projected.push(row);
+      projected.push({
+        ...row,
+        ...(attachments?.length ? { attachments } : {}),
+        ...(missingAttachmentCount > 0 ? { missingAttachmentCount } : {}),
+      });
     }
   }
   return projected;

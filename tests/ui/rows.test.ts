@@ -70,4 +70,17 @@ describe("mergeHistory", () => {
     const saved = text("user", "user:uuid:server", "hello", "o1");
     expect(mergeHistory([saved], [optimistic])).toEqual([saved]);
   });
+
+  it("carries attachments on the optimistic user row when provided", () => {
+    const attachments = [
+      { id: "att-1", name: "a.jpg", data: "abc", mediaType: "image/jpeg", width: 100, height: 80 },
+    ];
+    expect(optimisticUserRow("look", "o2", attachments)).toEqual({
+      kind: "user",
+      key: "user:otid:o2",
+      text: "look",
+      otid: "o2",
+      attachments,
+    });
+  });
 });

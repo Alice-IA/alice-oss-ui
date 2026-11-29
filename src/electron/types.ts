@@ -236,12 +236,24 @@ export type ConversationSummary = {
   archived?: boolean;
 };
 
+export type ChatAttachment = {
+  id: string;
+  name: string;
+  data: string;
+  mediaType: string;
+  width?: number;
+  height?: number;
+};
+
 export type ChatTextRow = {
   kind: "user" | "assistant" | "reasoning";
   key: string;
   text: string;
   /** Correlates an optimistic user row with the message Letta persists. */
   otid?: string;
+  attachments?: ChatAttachment[];
+  /** Count of stripped attachment markers when image bytes are unavailable. */
+  missingAttachmentCount?: number;
 };
 
 export type ChatToolRow = {
@@ -578,6 +590,7 @@ export type AppRequests = {
   sendMessage(input: SendMessageInput): ConversationSummary;
   stopTurn(conversationId: string): void;
   respondApproval(conversationId: string, requestId: string, decision: ApprovalDecision): void;
+  openImageAttachment(input: { data: string; mediaType: string; name?: string }): void;
   selectDirectory(): string | null;
 };
 

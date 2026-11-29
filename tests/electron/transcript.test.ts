@@ -58,6 +58,51 @@ describe("toChatRow", () => {
     expect(row).toEqual({ kind: "user", key: "user:otid:o1", otid: "o1", text: "Fix the bug" });
   });
 
+  it("removes the exact <attached-image name=\"image.png\" /> marker and leading blank lines", () => {
+    const row = toChatRow({
+      kind: "user",
+      key: "user:otid:o2",
+      otid: "o2",
+      text: '<attached-image name="image.png" />\n\nWhat is in this screenshot?',
+    });
+    expect(row).toEqual({
+      kind: "user",
+      key: "user:otid:o2",
+      otid: "o2",
+      text: "What is in this screenshot?",
+    });
+  });
+
+  it("removes single-quoted, underscore, and non-self-closing attachment marker variants", () => {
+    const row = toChatRow({
+      kind: "user",
+      key: "user:otid:o3",
+      otid: "o3",
+      text: "<attached-image name='first.png' />\n<attached_image name='second.jpg'>\n<attached_image name=\"third.png\"></attached_image>\n\nDescribe these",
+    });
+    expect(row).toEqual({
+      kind: "user",
+      key: "user:otid:o3",
+      otid: "o3",
+      text: "Describe these",
+    });
+  });
+
+  it("collapses whitespace cleanly when an attachment marker sits between two paragraphs", () => {
+    const row = toChatRow({
+      kind: "user",
+      key: "user:otid:o4",
+      otid: "o4",
+      text: 'First paragraph.\n\n<attached-image name="image.png" />\n\nSecond paragraph.',
+    });
+    expect(row).toEqual({
+      kind: "user",
+      key: "user:otid:o4",
+      otid: "o4",
+      text: "First paragraph.\n\nSecond paragraph.",
+    });
+  });
+
   it("clips very long tool output", () => {
     const row = toChatRow({
       kind: "tool_call",
@@ -153,6 +198,59 @@ describe("projectHistory", () => {
     expect(rows[0]).toMatchObject({
       kind: "assistant",
       text: "All checks passed; HEARTBEAT_OK is only used when silent.",
+    });
+  });
+
+  it("extracts base64 image attachments and dimensions from user history messages", () => {
+    // Minimal valid 24-byte PNG header with width=1400, height=769
+    const pngHeader = Buffer.alloc(24);
+    pngHeader.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+    pngHeader.writeUInt32BE(1400, 16);
+    pngHeader.writeUInt32BE(769, 20);
+    const data = pngHeader.toString("base64");
+
+    const rows = projectHistory(
+      page({
+        message_type: "user_message",
+        otid: "o-img",
+        content: [
+          { type: "image", source: { type: "base64", media_type: "image/png", data } },
+          { type: "text", text: "Check this layout" },
+        ],
+      }),
+    );
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      kind: "user",
+      otid: "o-img",
+      text: "Check this layout",
+      attachments: [
+        {
+          mediaType: "image/png",
+          data,
+          width: 1400,
+          height: 769,
+        },
+      ],
+    });
+  });
+
+  it("strips attachment markers and records missingAttachmentCount when image bytes are absent", () => {
+    const rows = projectHistory(
+      page({
+        message_type: "user_message",
+        otid: "o-missing",
+        content: '<attached-image name="a.png" />\n<attached_image name=\'b.jpg\' />\n\nCompare these',
+      }),
+    );
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      kind: "user",
+      otid: "o-missing",
+      text: "Compare these",
+      missingAttachmentCount: 2,
     });
   });
 });

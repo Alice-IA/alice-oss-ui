@@ -101,6 +101,7 @@ const METHODS = [
   "sendMessage",
   "stopTurn",
   "respondApproval",
+  "openImageAttachment",
   "selectDirectory",
 ] as const satisfies readonly (keyof AppRequests)[];
 

@@ -107,6 +107,7 @@ function createMinimalBridge() {
     listDirectory: vi.fn(),
     readTextFile: vi.fn(),
     readBinaryFile: vi.fn(),
+    openImageAttachment: vi.fn(),
   } satisfies Record<keyof AppBridge, unknown>;
 }
 

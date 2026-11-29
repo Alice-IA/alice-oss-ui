@@ -944,7 +944,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     const otid = crypto.randomUUID();
-    const userRow = optimisticUserRow(text, otid);
+    const userRow = optimisticUserRow(text, otid, stagedAttachments);
     const cwd = selectCwd(state, key);
     const pickedModel = state.modelOverrides[key];
     const currentModel = state.conversations.find((item) => item.id === activeId)?.model;

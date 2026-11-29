@@ -152,6 +152,7 @@ function createBridge() {
     listDirectory: vi.fn().mockResolvedValue({ path: "", folders: [], files: [], hasMore: false, success: true }),
     readTextFile: vi.fn().mockResolvedValue(""),
     readBinaryFile: vi.fn().mockResolvedValue(""),
+    openImageAttachment: vi.fn().mockResolvedValue(undefined),
   } satisfies Record<keyof AppBridge, unknown>;
 }
 

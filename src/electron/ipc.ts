@@ -1,3 +1,7 @@
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { BrowserWindow, dialog, ipcMain, Notification, shell } from "electron";
 import type { AppEvent, AppRequests } from "./types.js";
 import {
@@ -164,6 +168,40 @@ function showOsNotification(event: AppEvent): void {
   } catch {
     // Notification unavailable (headless) — no-op
   }
+}
+
+const IMAGE_EXTENSIONS_BY_MIME: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/jpg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/gif": "gif",
+};
+
+async function openImageAttachment(input: {
+  data: string;
+  mediaType: string;
+  name?: string;
+}): Promise<void> {
+  if (!input?.data || typeof input.data !== "string") {
+    throw new Error("Image data is missing.");
+  }
+  const ext = IMAGE_EXTENSIONS_BY_MIME[input.mediaType.toLowerCase()] ?? "jpg";
+  const safeBase =
+    basename(input.name || "image")
+      .replace(/\.[^.]+$/, "")
+      .replace(/[^a-zA-Z0-9._-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 48) || "image";
+  const hash = createHash("sha256").update(input.data).digest("hex").slice(0, 12);
+  const dir = join(tmpdir(), "alice-attachments");
+  mkdirSync(dir, { recursive: true });
+  const filePath = join(dir, `${safeBase}-${hash}.${ext}`);
+  if (!existsSync(filePath)) {
+    writeFileSync(filePath, Buffer.from(input.data, "base64"));
+  }
+  const err = await shell.openPath(filePath);
+  if (err) throw new Error(err);
 }
 
 const handlers: Handlers = {
@@ -377,6 +415,7 @@ const handlers: Handlers = {
   sendMessage,
   stopTurn,
   respondApproval,
+  openImageAttachment,
   schedulesByConversation: (input) => schedulesByConversation(input.agentId),
   listSchedules: (input) => listSchedules(input.agentId),
   createSchedule: (input) => createSchedule(input),

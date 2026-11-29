@@ -4,13 +4,62 @@ import MDContent from "../render/markdown";
 import type { ChatRow, ChatTextRow, ChatToolRow } from "../types";
 import { CheckIcon, ChevronRightIcon, CloseIcon, Spinner } from "./icons";
 
-const UserMessage = ({ row }: { row: ChatTextRow }) => (
-  <div className="flex justify-end">
-    <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-surface-tertiary px-4 py-2.5 text-ink-900">
-      {row.text}
+const UserMessage = ({ row }: { row: ChatTextRow }) => {
+  const attachments = row.attachments ?? [];
+  const missingCount = row.missingAttachmentCount ?? 0;
+
+  return (
+    <div className="flex justify-end">
+      <div className="max-w-[85%] rounded-2xl bg-surface-tertiary px-4 py-2.5 text-ink-900">
+        {row.text && <div className="whitespace-pre-wrap break-words">{row.text}</div>}
+        {attachments.length > 0 && (
+          <div className={`${row.text ? "mt-2 " : ""}flex max-w-[408px] flex-wrap gap-2`}>
+            {attachments.map((attachment, index) => (
+              <div
+                key={`${row.key}-${attachment.id || index}-${index}`}
+                className="flex flex-col items-start gap-1"
+              >
+                <button
+                  type="button"
+                  onClick={() =>
+                    void window.bridge
+                      ?.openImageAttachment?.({
+                        data: attachment.data,
+                        mediaType: attachment.mediaType,
+                        name: attachment.name,
+                      })
+                      .catch(() => undefined)
+                  }
+                  title={attachment.name ? `Open ${attachment.name}` : "Open image"}
+                  aria-label={attachment.name ? `Open ${attachment.name}` : `Open image ${index + 1}`}
+                  className="block h-24 w-24 shrink-0 cursor-pointer overflow-hidden rounded-[8px] border border-border bg-surface transition-colors hover:border-border-hover focus:outline-none focus:ring-2 focus:ring-accent/30"
+                >
+                  <img
+                    src={`data:${attachment.mediaType};base64,${attachment.data}`}
+                    alt={attachment.name || `Attachment ${index + 1}`}
+                    className="h-full w-full object-cover"
+                  />
+                </button>
+                {attachment.width && attachment.height ? (
+                  <span className="text-[11px] leading-none text-muted tabular-nums">
+                    {attachment.width}×{attachment.height}
+                  </span>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        )}
+        {attachments.length === 0 && missingCount > 0 && (
+          <div
+            className={`${row.text ? "mt-2 " : ""}inline-flex items-center rounded-md border border-border bg-surface px-2 py-0.5 text-xs text-muted`}
+          >
+            {missingCount === 1 ? "1 image" : `${missingCount} images`}
+          </div>
+        )}
+      </div>
     </div>
-  </div>
-);
+  );
+};
 
 const AssistantMessage = ({ row }: { row: ChatTextRow }) => (
   <div className="min-w-0 break-words">

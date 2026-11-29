@@ -172,6 +172,7 @@ describe("files store actions", () => {
       attachComposioToAgent: vi.fn(),
       listAgentMcpServers: vi.fn().mockResolvedValue([]),
       addCustomMcpServer: vi.fn(),
+      openImageAttachment: vi.fn(),
     } satisfies Record<keyof AppBridge, unknown>;
     vi.stubGlobal("window", { bridge: fullBridge });
     vi.resetModules();
