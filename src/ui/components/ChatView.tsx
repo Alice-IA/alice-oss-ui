@@ -118,9 +118,19 @@ export function ChatView() {
   const loadHistory = useAppStore((state) => state.loadHistory);
   const respondApproval = useAppStore((state) => state.respondApproval);
   const showReasoning = useAppStore((state) => state.generalPreferences.showReasoning);
+  const showToolExecutions = useAppStore((state) => state.generalPreferences.showToolExecutions);
 
   const rows: ChatRow[] = activeId ? chat.rows : pendingFirstMessage ? [pendingFirstMessage] : [];
-  const visibleRows = visibleTranscriptRows(rows, showReasoning);
+  const pendingApprovalToolCallIds = new Set(
+    (activeId ? chat.approvals : [])
+      .map((item) => item.toolCallId)
+      .filter((id): id is string => Boolean(id)),
+  );
+  const visibleRows = visibleTranscriptRows(rows, {
+    showReasoning,
+    showToolExecutions,
+    pendingApprovalToolCallIds,
+  });
   const running = activeId ? chat.running : pendingFirstMessage !== null;
   const activity = activeId ? chat.activity : pendingFirstMessage ? "Starting" : null;
   const approval = activeId ? chat.approvals[0] : undefined;

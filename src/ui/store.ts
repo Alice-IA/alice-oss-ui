@@ -141,6 +141,7 @@ export type SettingsTab =
 
 const DEFAULT_GENERAL_PREFERENCES: GeneralPreferences = {
   showReasoning: true,
+  showToolExecutions: true,
   showContextGauge: true,
   keepRunningInTray: true,
   osNotifications: true,

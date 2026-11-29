@@ -1009,16 +1009,17 @@ function AgentSettingsBody({ agentId }: { agentId: string }) {
 export function AgentSettingsView() {
   const agentId = useAppStore((state) => state.agentId);
   const closeAgentSettings = useAppStore((state) => state.closeAgentSettings);
+  const isMac = window.bridge.platform === "darwin";
 
   return (
-    <main className="flex min-w-0 flex-1 flex-col bg-surface">
+    <main className="flex h-full min-w-0 flex-1 flex-col bg-surface">
       <header className="app-drag relative flex h-12 shrink-0 items-center justify-center border-b border-border px-6">
         <button
           type="button"
           onClick={closeAgentSettings}
           aria-label="Back"
           title="Back"
-          className="absolute left-4 inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[13px] text-muted transition-colors hover:bg-ink-900/5 hover:text-ink-900"
+          className={`absolute inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[13px] text-muted transition-colors hover:bg-ink-900/5 hover:text-ink-900 ${isMac ? "left-20" : "left-4"}`}
         >
           <ArrowLeftIcon className="h-4 w-4" />
         </button>

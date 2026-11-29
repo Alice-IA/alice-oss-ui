@@ -130,6 +130,7 @@ function createBridge() {
     setOsNotifications: vi.fn().mockResolvedValue(true),
     getGeneralPreferences: vi.fn().mockResolvedValue({
       showReasoning: true,
+      showToolExecutions: true,
       showContextGauge: true,
       keepRunningInTray: true,
       osNotifications: true,
@@ -139,6 +140,7 @@ function createBridge() {
     }),
     updateGeneralPreferences: vi.fn(async (patch) => ({
       showReasoning: true,
+      showToolExecutions: true,
       showContextGauge: true,
       keepRunningInTray: true,
       osNotifications: true,
@@ -644,13 +646,19 @@ describe("app settings page", () => {
     state().openSettings("intentions");
     expect(state().settingsTab).toBe("intentions");
 
-    await state().updateGeneralPreferences({ showReasoning: false, showContextGauge: false });
+    await state().updateGeneralPreferences({
+      showReasoning: false,
+      showToolExecutions: false,
+      showContextGauge: false,
+    });
     expect(bridge.updateGeneralPreferences).toHaveBeenCalledWith({
       showReasoning: false,
+      showToolExecutions: false,
       showContextGauge: false,
     });
     expect(state().generalPreferences).toMatchObject({
       showReasoning: false,
+      showToolExecutions: false,
       showContextGauge: false,
     });
 

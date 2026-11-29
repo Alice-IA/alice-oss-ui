@@ -48,6 +48,7 @@ export type SettingsUpdate = {
 
 export type GeneralSettings = {
   showReasoning: boolean;
+  showToolExecutions: boolean;
   showContextGauge: boolean;
   keepRunningInTray: boolean;
   osNotifications: boolean;

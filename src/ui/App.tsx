@@ -50,6 +50,9 @@ export default function App() {
   // Keyed by agent so switching agents starts the memory view fresh.
   const agentId = useAppStore((state) => state.agentId);
 
+  // Full-window settings views own the whole window (no app sidebar).
+  const fullWindow = view === "settings" || view === "agentSettings";
+
   useEffect(() => {
     const { handleEvent, bootstrap, setNotice } = useAppStore.getState();
     // Subscribe before the first fetch so no state change is missed.
@@ -62,7 +65,7 @@ export default function App() {
 
   return (
     <div className="flex h-screen overflow-hidden bg-surface text-ink-900">
-      <Sidebar />
+      {!fullWindow && <Sidebar />}
       {view === "memory" ? (
         <MemoryView key={agentId} />
       ) : view === "schedules" ? (

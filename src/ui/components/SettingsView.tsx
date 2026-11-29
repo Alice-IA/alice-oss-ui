@@ -11,6 +11,7 @@ import { ProvidersPanel } from "./ProvidersPanel";
 import { ArrowLeftIcon, CloseIcon, Spinner } from "./icons";
 
 const api = window.bridge;
+const isMac = window.bridge.platform === "darwin";
 
 const NAV_ITEMS: Array<{ id: SettingsTab; label: string; beta?: boolean }> = [
   { id: "general", label: "General" },
@@ -120,6 +121,13 @@ function GeneralSection() {
           subtitle="The Thought sections in chat. The agent still reasons when they are hidden."
           checked={prefs.showReasoning}
           onChange={(showReasoning) => toggle({ showReasoning })}
+        />
+
+        <GeneralCheckboxRow
+          label="Show tool executions"
+          subtitle="The rows that say what the agent ran in chat, like a command or a file read. The agent still uses tools when they are hidden."
+          checked={prefs.showToolExecutions}
+          onChange={(showToolExecutions) => toggle({ showToolExecutions })}
         />
 
         <GeneralCheckboxRow
@@ -614,21 +622,21 @@ export function SettingsView() {
   const activeItem = NAV_ITEMS.find((item) => item.id === tab) ?? NAV_ITEMS[0]!;
 
   return (
-    <main className="flex min-w-0 flex-1 flex-col bg-surface">
+    <main className="flex h-full min-w-0 flex-1 flex-col bg-surface">
       <header className="app-drag relative flex h-12 shrink-0 items-center justify-center border-b border-border px-6">
         <button
           type="button"
           onClick={closeSettings}
           aria-label="Back"
           title="Back"
-          className="absolute left-4 inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[13px] text-muted transition-colors hover:bg-ink-900/5 hover:text-ink-900"
+          className={`absolute inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[13px] text-muted transition-colors hover:bg-ink-900/5 hover:text-ink-900 ${isMac ? "left-20" : "left-4"}`}
         >
           <ArrowLeftIcon className="h-4 w-4" />
         </button>
         <span className="truncate text-[13px] font-medium text-ink-900">Settings</span>
       </header>
 
-      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1 overflow-hidden">
         <nav
           aria-label="Settings sections"
           className="flex w-[200px] shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-border px-3 py-4"

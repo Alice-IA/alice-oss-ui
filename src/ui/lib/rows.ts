@@ -1,4 +1,4 @@
-import type { ChatAttachment, ChatRow, ChatTextRow } from "../types";
+import type { ChatAttachment, ChatRow, ChatTextRow, ChatToolRow } from "../types";
 
 /**
  * Identity used to reconcile a row across the live stream, restored history,
@@ -47,9 +47,54 @@ export function optimisticUserRow(
   };
 }
 
-/** Filter transcript rows for display based on `showReasoning` without mutating stored rows. */
-export function visibleTranscriptRows(rows: ChatRow[], showReasoning: boolean): ChatRow[] {
-  return showReasoning ? rows : rows.filter((row) => row.kind !== "reasoning");
+export type TranscriptVisibilityOptions = {
+  showReasoning: boolean;
+  showToolExecutions: boolean;
+  /** Tool call IDs currently awaiting user approval must remain visible even if tool rows are hidden. */
+  pendingApprovalToolCallIds?: ReadonlySet<string>;
+};
+
+/**
+ * True only when a tool call is both resolved (completed with a non-error result)
+ * and permitted (not awaiting user approval). Anything unresolved or problematic
+ * stays visible regardless of the `showToolExecutions` toggle.
+ */
+export function isResolvedAndPermittedToolCall(
+  row: ChatToolRow,
+  pendingApprovalToolCallIds?: ReadonlySet<string>,
+): boolean {
+  if (pendingApprovalToolCallIds?.has(row.toolCallId)) return false;
+  if (row.status !== "complete") return false;
+  if (!row.result || row.result.isError) return false;
+  return true;
+}
+
+/**
+ * Filter transcript rows for display without mutating stored rows.
+ * When `showToolExecutions` is false, hides only tool calls that are resolved
+ * and permitted; pending approvals, unresolved calls, failed/denied calls, and
+ * assistant/user messages stay visible.
+ */
+export function visibleTranscriptRows(
+  rows: ChatRow[],
+  options: TranscriptVisibilityOptions | boolean,
+): ChatRow[] {
+  const opts: TranscriptVisibilityOptions =
+    typeof options === "boolean"
+      ? { showReasoning: options, showToolExecutions: true }
+      : options;
+
+  return rows.filter((row) => {
+    if (row.kind === "reasoning" && !opts.showReasoning) return false;
+    if (
+      row.kind === "tool_call" &&
+      !opts.showToolExecutions &&
+      isResolvedAndPermittedToolCall(row, opts.pendingApprovalToolCallIds)
+    ) {
+      return false;
+    }
+    return true;
+  });
 }
 
 /** Whether the composer's ContextGauge should render for the current turn. */

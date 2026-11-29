@@ -50,6 +50,8 @@ export type StoredSettings = {
   osNotifications?: boolean;
   /** Show agent reasoning blocks in transcript (default on). */
   showReasoning?: boolean;
+  /** Show tool execution activity rows in transcript (default on). */
+  showToolExecutions?: boolean;
   /** Show context usage gauge in composer (default on). */
   showContextGauge?: boolean;
   /** Hide window to tray instead of quitting on close (default on). */
@@ -399,6 +401,7 @@ export function forgetConversation(conversationId: string): void {
 
 export const DEFAULT_GENERAL_SETTINGS: GeneralSettings = {
   showReasoning: true,
+  showToolExecutions: true,
   showContextGauge: true,
   keepRunningInTray: true,
   osNotifications: true,
@@ -409,6 +412,7 @@ export function getGeneralSettings(): GeneralSettings {
   const stored = load();
   return {
     showReasoning: stored.showReasoning ?? DEFAULT_GENERAL_SETTINGS.showReasoning,
+    showToolExecutions: stored.showToolExecutions ?? DEFAULT_GENERAL_SETTINGS.showToolExecutions,
     showContextGauge: stored.showContextGauge ?? DEFAULT_GENERAL_SETTINGS.showContextGauge,
     keepRunningInTray: stored.keepRunningInTray ?? DEFAULT_GENERAL_SETTINGS.keepRunningInTray,
     osNotifications: stored.osNotifications ?? DEFAULT_GENERAL_SETTINGS.osNotifications,
@@ -420,6 +424,9 @@ export function updateGeneralSettings(update: GeneralSettingsUpdate): GeneralSet
   const stored = load();
   const next: StoredSettings = { ...stored };
   if (typeof update.showReasoning === "boolean") next.showReasoning = update.showReasoning;
+  if (typeof update.showToolExecutions === "boolean") {
+    next.showToolExecutions = update.showToolExecutions;
+  }
   if (typeof update.showContextGauge === "boolean") next.showContextGauge = update.showContextGauge;
   if (typeof update.keepRunningInTray === "boolean") next.keepRunningInTray = update.keepRunningInTray;
   if (typeof update.osNotifications === "boolean") next.osNotifications = update.osNotifications;

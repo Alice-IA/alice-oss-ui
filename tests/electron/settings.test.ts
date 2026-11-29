@@ -273,6 +273,7 @@ describe("general settings", () => {
   it("returns the documented defaults when nothing is saved", () => {
     expect(settings.getGeneralSettings()).toEqual({
       showReasoning: true,
+      showToolExecutions: true,
       showContextGauge: true,
       keepRunningInTray: true,
       osNotifications: true,
@@ -283,6 +284,7 @@ describe("general settings", () => {
   it("persists every general boolean flag across an app restart", async () => {
     settings.updateGeneralSettings({
       showReasoning: false,
+      showToolExecutions: false,
       showContextGauge: false,
       keepRunningInTray: false,
       osNotifications: false,
@@ -293,16 +295,18 @@ describe("general settings", () => {
 
     expect(settings.getGeneralSettings()).toEqual({
       showReasoning: false,
+      showToolExecutions: false,
       showContextGauge: false,
       keepRunningInTray: false,
       osNotifications: false,
       startAtLogin: true,
     });
 
-    settings.updateGeneralSettings({ showReasoning: true });
+    settings.updateGeneralSettings({ showReasoning: true, showToolExecutions: true });
     await restart();
     expect(settings.getGeneralSettings()).toEqual({
       showReasoning: true,
+      showToolExecutions: true,
       showContextGauge: false,
       keepRunningInTray: false,
       osNotifications: false,

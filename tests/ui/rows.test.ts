@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  isResolvedAndPermittedToolCall,
   mergeHistory,
   optimisticUserRow,
   rowIdentity,
@@ -113,6 +114,142 @@ describe("general settings gating", () => {
     ]);
     // Original list stays intact so toggling reasoning back on restores everything.
     expect(rows).toHaveLength(6);
+  });
+
+  it("hides only resolved and permitted tool executions", () => {
+    const completedPermitted: ChatRow = {
+      kind: "tool_call",
+      key: "tool_call:id:t-ok",
+      toolCallId: "t-ok",
+      toolName: "Read",
+      toolInput: { file_path: "a.ts" },
+      status: "complete",
+      result: { content: "ok", isError: false },
+    };
+    expect(isResolvedAndPermittedToolCall(completedPermitted)).toBe(true);
+
+    const rows: ChatRow[] = [
+      text("user", "u1", "Read a.ts"),
+      completedPermitted,
+      text("assistant", "a1", "Done."),
+    ];
+    expect(
+      visibleTranscriptRows(rows, {
+        showReasoning: true,
+        showToolExecutions: false,
+      }).map((row) => row.key),
+    ).toEqual(["u1", "a1"]);
+  });
+
+  it("never hides a pending approval request in any state when tool executions are off", () => {
+    const streamingCall: ChatRow = { ...tool("t-stream", "streaming") };
+    const readyCall: ChatRow = { ...tool("t-ready", "ready") };
+    const completePendingCall: ChatRow = {
+      kind: "tool_call",
+      key: "tool_call:id:t-pending-complete",
+      toolCallId: "t-pending-complete",
+      toolName: "Bash",
+      toolInput: { command: "rm -rf /tmp/x" },
+      status: "complete",
+      result: { content: "ok", isError: false },
+    };
+    const completedPermitted: ChatRow = {
+      kind: "tool_call",
+      key: "tool_call:id:t-ok",
+      toolCallId: "t-ok",
+      toolName: "Read",
+      toolInput: { file_path: "a.ts" },
+      status: "complete",
+      result: { content: "ok", isError: false },
+    };
+
+    const filtered = visibleTranscriptRows(
+      [streamingCall, readyCall, completePendingCall, completedPermitted],
+      {
+        showReasoning: true,
+        showToolExecutions: false,
+        pendingApprovalToolCallIds: new Set(["t-ready", "t-pending-complete"]),
+      },
+    );
+
+    expect(filtered.map((row) => row.key)).toEqual([
+      "tool_call:id:t-stream",
+      "tool_call:id:t-ready",
+      "tool_call:id:t-pending-complete",
+    ]);
+  });
+
+  it("never hides a tool call that failed or was denied when tool executions are off", () => {
+    const failedTool: ChatRow = {
+      kind: "tool_call",
+      key: "tool_call:id:t-err",
+      toolCallId: "t-err",
+      toolName: "Bash",
+      toolInput: { command: "false" },
+      status: "complete",
+      result: { content: "exit 1", isError: true },
+    };
+    const deniedTool: ChatRow = {
+      kind: "tool_call",
+      key: "tool_call:id:t-denied",
+      toolCallId: "t-denied",
+      toolName: "Bash",
+      toolInput: { command: "sudo rm" },
+      status: "complete",
+      result: { content: "Denied", isError: true },
+    };
+    const completedPermitted: ChatRow = {
+      kind: "tool_call",
+      key: "tool_call:id:t-ok",
+      toolCallId: "t-ok",
+      toolName: "Read",
+      toolInput: { file_path: "a.ts" },
+      status: "complete",
+      result: { content: "ok", isError: false },
+    };
+
+    const filtered = visibleTranscriptRows([completedPermitted, failedTool, deniedTool], {
+      showReasoning: true,
+      showToolExecutions: false,
+    });
+    expect(filtered.map((row) => row.key)).toEqual([
+      "tool_call:id:t-err",
+      "tool_call:id:t-denied",
+    ]);
+  });
+
+  it("never hides the assistant's own messages or conversation effects when tool executions are off", () => {
+    const completedPermitted: ChatRow = {
+      kind: "tool_call",
+      key: "tool_call:id:t-ok",
+      toolCallId: "t-ok",
+      toolName: "Read",
+      toolInput: { file_path: "package.json" },
+      status: "complete",
+      result: { content: '{"version":"0.3.0"}', isError: false },
+    };
+    const unresolvedNoResult: ChatRow = {
+      ...tool("t-no-res", "complete"),
+    };
+
+    const filtered = visibleTranscriptRows(
+      [
+        text("user", "u1", "What version is it?"),
+        completedPermitted,
+        unresolvedNoResult,
+        text("assistant", "a1", "The version in package.json is 0.3.0."),
+      ],
+      {
+        showReasoning: true,
+        showToolExecutions: false,
+      },
+    );
+
+    expect(filtered.map((row) => row.key)).toEqual([
+      "u1",
+      "tool_call:id:t-no-res",
+      "a1",
+    ]);
   });
 
   it("gates the composer ContextGauge by flag and token availability", () => {
