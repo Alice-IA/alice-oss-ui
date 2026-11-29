@@ -153,6 +153,8 @@ describe("files store actions", () => {
       markConversationRead: vi.fn(),
       getOsNotifications: vi.fn(),
       setOsNotifications: vi.fn(),
+      getGeneralPreferences: vi.fn(),
+      updateGeneralPreferences: vi.fn(),
       markAllConversationsRead: vi.fn(),
       listSchedules: vi.fn(),
       createSchedule: vi.fn(),

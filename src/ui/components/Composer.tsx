@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { folderName, shortPath } from "../lib/format";
+import { shouldShowContextGauge } from "../lib/rows";
 import { NEW_CHAT, resolveContextWindow, selectCwd, selectEffectiveEnvironment, selectModel, supportedEffortsFor, targetKeyFor, useAppStore } from "../store";
 import type { PermissionMode } from "../types";
 import { EnvironmentPicker } from "./EnvironmentPicker";
@@ -576,6 +577,7 @@ export function Composer({ disabled }: { disabled: boolean }) {
   );
   const agentName = activeAgent?.name ?? null;
   const usage = useAppStore((state) => (activeId ? state.conversationUsage[activeId] ?? null : null));
+  const showContextGauge = useAppStore((state) => state.generalPreferences.showContextGauge);
   const contextTokens = usage?.contextTokens ?? null;
   const key = activeId ?? NEW_CHAT;
   const draft = useAppStore((state) => state.drafts[key] ?? "");
@@ -728,9 +730,9 @@ export function Composer({ disabled }: { disabled: boolean }) {
           </div>
           <div className="flex shrink-0 items-center gap-2.5">
             <PermissionMenu />
-            {contextTokens !== null && (
+            {shouldShowContextGauge(showContextGauge, contextTokens) && (
               <ContextGauge
-                tokens={contextTokens}
+                tokens={contextTokens!}
                 window={contextWindow}
                 promptTokens={usage?.promptTokens ?? null}
                 completionTokens={usage?.completionTokens ?? null}

@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { BrowserWindow, dialog, ipcMain, Notification, shell } from "electron";
-import type { AppEvent, AppRequests } from "./types.js";
+import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from "electron";
+import type { AppEvent, AppRequests, LoginItemStatus } from "./types.js";
 import {
   applyPermissionMode,
   archiveConversation,
@@ -48,12 +48,14 @@ import { connectProvider, disconnectProvider, listModels, listProviders } from "
 import {
   deleteSavedConnection,
   getConversationCwd,
+  getGeneralSettings,
   getSettings,
   listSavedConnections,
   load,
   save,
   saveCurrentConnection,
   switchSavedConnection,
+  updateGeneralSettings,
   updateSettings,
 } from "./libs/settings.js";
 import { getAllConversationEnvs, getConversationEnv, listComputers, setConversationEnv } from "./libs/env.js";
@@ -163,7 +165,7 @@ function showOsNotification(event: AppEvent): void {
   try {
     const focused = BrowserWindow.getAllWindows().some((window) => window.isFocused() && !window.isDestroyed());
     if (focused) return;
-    if (!load().osNotifications) return;
+    if (!getGeneralSettings().osNotifications) return;
     if (event.type === "approval.requested") {
       const title = `Approval needed: ${event.request.toolName}`;
       new Notification({ title, body: "The agent is waiting for your decision." }).show();
@@ -248,11 +250,34 @@ const handlers: Handlers = {
   clearBrowseCache: () => clearBrowseCache(),
   getPinnedConversations: () => load().pinnedConversations ?? [],
   getReadCursors: () => load().readCursors ?? {},
-  getOsNotifications: () => load().osNotifications ?? true,
-  setOsNotifications: (input) => {
-    const stored = load();
-    save({ ...stored, osNotifications: input.enabled });
-    return input.enabled;
+  getOsNotifications: () => getGeneralSettings().osNotifications,
+  setOsNotifications: (input) => updateGeneralSettings({ osNotifications: input.enabled }).osNotifications,
+  getGeneralPreferences: () => {
+    const settings = getGeneralSettings();
+    const loginItem = loginItemBridge.getLoginItemStatus();
+    return {
+      ...settings,
+      startAtLogin: loginItem.supported ? loginItem.openAtLogin : false,
+      loginItem,
+      appVersion: app.getVersion(),
+    };
+  },
+  updateGeneralPreferences: (update) => {
+    const { startAtLogin, ...rest } = update;
+    let settings = updateGeneralSettings(rest);
+    let loginItem = loginItemBridge.getLoginItemStatus();
+    if (typeof startAtLogin === "boolean") {
+      loginItem = loginItemBridge.setLoginItemEnabled(startAtLogin);
+      settings = updateGeneralSettings({
+        startAtLogin: loginItem.supported ? loginItem.openAtLogin : false,
+      });
+    }
+    return {
+      ...settings,
+      startAtLogin: loginItem.supported ? loginItem.openAtLogin : false,
+      loginItem,
+      appVersion: app.getVersion(),
+    };
   },
   markAllConversationsRead: (input) => {
     // Bulk: set the cursor for every listed conversation to its updatedAt
@@ -492,7 +517,26 @@ function remoteEnvStatusSafe() {
   return { running: s.running, effectiveName: s.effectiveName, connectionId: s.connectionId };
 }
 
-export function registerIpc(): void {
+type LoginItemBridge = {
+  getLoginItemStatus: () => LoginItemStatus;
+  setLoginItemEnabled: (enabled: boolean) => LoginItemStatus;
+};
+
+let loginItemBridge: LoginItemBridge = {
+  getLoginItemStatus: () => ({
+    openAtLogin: false,
+    supported: false,
+    reason: "Start at login is unavailable.",
+  }),
+  setLoginItemEnabled: () => ({
+    openAtLogin: false,
+    supported: false,
+    reason: "Start at login is unavailable.",
+  }),
+};
+
+export function registerIpc(options?: { loginItem?: LoginItemBridge }): void {
+  if (options?.loginItem) loginItemBridge = options.loginItem;
   onRemoteAuthChange((auth) => broadcast({ type: "remote_auth", auth }));
   onAdoptionChange((adoption) => broadcast({ type: "remote_adoption", adoption }));
   onHandoverChange((handover) => broadcast({ type: "remote_handover", handover }));

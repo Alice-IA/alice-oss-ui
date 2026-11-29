@@ -84,6 +84,8 @@ function createMinimalBridge() {
     markConversationRead: vi.fn().mockResolvedValue({}),
     getOsNotifications: vi.fn(),
     setOsNotifications: vi.fn(),
+    getGeneralPreferences: vi.fn(),
+    updateGeneralPreferences: vi.fn(),
     markAllConversationsRead: vi.fn(),
     listSchedules: vi.fn(),
     createSchedule: vi.fn(),

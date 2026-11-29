@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { mergeHistory, optimisticUserRow, rowIdentity, upsertRows } from "../../src/ui/lib/rows";
+import {
+  mergeHistory,
+  optimisticUserRow,
+  rowIdentity,
+  shouldShowContextGauge,
+  upsertRows,
+  visibleTranscriptRows,
+} from "../../src/ui/lib/rows";
 import type { ChatRow } from "../../src/ui/types";
 
 const text = (kind: "user" | "assistant" | "reasoning", key: string, value: string, otid?: string): ChatRow => ({
@@ -82,5 +89,37 @@ describe("mergeHistory", () => {
       otid: "o2",
       attachments,
     });
+  });
+});
+
+describe("general settings gating", () => {
+  it("hides reasoning rows without breaking surrounding tool-call order or mutating source rows", () => {
+    const rows: ChatRow[] = [
+      text("user", "u1", "Run the tests"),
+      text("reasoning", "r1", "First thought"),
+      tool("t1", "complete"),
+      text("reasoning", "r2", "Second thought"),
+      tool("t2", "complete"),
+      text("assistant", "a1", "All green."),
+    ];
+
+    expect(visibleTranscriptRows(rows, true)).toEqual(rows);
+    const hidden = visibleTranscriptRows(rows, false);
+    expect(hidden.map((row) => row.key)).toEqual([
+      "u1",
+      "tool_call:id:t1",
+      "tool_call:id:t2",
+      "a1",
+    ]);
+    // Original list stays intact so toggling reasoning back on restores everything.
+    expect(rows).toHaveLength(6);
+  });
+
+  it("gates the composer ContextGauge by flag and token availability", () => {
+    expect(shouldShowContextGauge(true, 12_000)).toBe(true);
+    expect(shouldShowContextGauge(true, 0)).toBe(true);
+    expect(shouldShowContextGauge(false, 12_000)).toBe(false);
+    expect(shouldShowContextGauge(true, null)).toBe(false);
+    expect(shouldShowContextGauge(false, null)).toBe(false);
   });
 });

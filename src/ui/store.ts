@@ -22,6 +22,8 @@ import type {
   ConversationSummary,
   ConversationSystemSnapshot,
   CustomMcpServerInput,
+  GeneralPreferences,
+  GeneralSettingsUpdate,
   InstalledSkill,
   MemoryFile,
   ModelOption,
@@ -126,7 +128,26 @@ export const EMPTY_FILES_ROOT: FilesRootState = {
   fileError: null,
 };
 
-export type SettingsTab = "connection" | "providers";
+export type SettingsTab =
+  | "general"
+  | "appearance"
+  | "connection"
+  | "providers"
+  | "backups"
+  | "mods"
+  | "intentions"
+  | "diagnostics"
+  | "about";
+
+const DEFAULT_GENERAL_PREFERENCES: GeneralPreferences = {
+  showReasoning: true,
+  showContextGauge: true,
+  keepRunningInTray: true,
+  osNotifications: true,
+  startAtLogin: false,
+  loginItem: { openAtLogin: false, supported: true },
+  appVersion: "",
+};
 
 const EMPTY_CHAT: ChatState = {
   rows: [],
@@ -222,8 +243,34 @@ type AppState = {
   /** null until loaded, or when the backend manages providers itself. */
   providers: ProviderSummary[] | null;
   /** What the main area shows for the selected agent. */
-  view: "chat" | "memory" | "schedules" | "archived" | "skills" | "files" | "connectors" | "agentSettings";
-  agentSettingsReturnView: "chat" | "memory" | "schedules" | "archived" | "skills" | "files" | "connectors";
+  view:
+    | "chat"
+    | "memory"
+    | "schedules"
+    | "archived"
+    | "skills"
+    | "files"
+    | "connectors"
+    | "agentSettings"
+    | "settings";
+  agentSettingsReturnView:
+    | "chat"
+    | "memory"
+    | "schedules"
+    | "archived"
+    | "skills"
+    | "files"
+    | "connectors";
+  settingsReturnView:
+    | "chat"
+    | "memory"
+    | "schedules"
+    | "archived"
+    | "skills"
+    | "files"
+    | "connectors"
+    | "agentSettings";
+  generalPreferences: GeneralPreferences;
   agentAvatars: Record<string, string | null>;
   schedulesFromChat: boolean;
   memory: MemoryState | null;
@@ -268,7 +315,6 @@ type AppState = {
   /** The first message of a new chat, shown while its conversation is created. */
   pendingFirstMessage: ChatTextRow | null;
   notice: string | null;
-  settingsOpen: boolean;
   settingsTab: SettingsTab;
   newAgentOpen: boolean;
 
@@ -333,7 +379,10 @@ type AppState = {
   loadMemory: () => Promise<void>;
   saveMemoryFile: (path: string, content: string) => Promise<void>;
   deleteMemoryFile: (path: string) => Promise<void>;
-  openSettings: (tab: SettingsTab) => void;
+  openSettings: (tab?: SettingsTab) => void;
+  closeSettings: () => void;
+  loadGeneralPreferences: () => Promise<void>;
+  updateGeneralPreferences: (update: GeneralSettingsUpdate) => Promise<void>;
   reconnect: () => void;
   pickCwd: () => Promise<void>;
   setCwd: (cwd: string) => void;
@@ -364,7 +413,6 @@ type AppState = {
   setEnvCwd: (folder: string) => void;
   setDraft: (text: string) => void;
   setNotice: (notice: string | null) => void;
-  setSettingsOpen: (open: boolean) => void;
   setNewAgentOpen: (open: boolean) => void;
   openAgentSettings: () => void;
   closeAgentSettings: () => void;
@@ -434,6 +482,7 @@ const CLEARED = {
   providers: null,
   view: "chat",
   agentSettingsReturnView: "chat",
+  settingsReturnView: "chat",
   agentAvatars: {},
   schedulesFromChat: false,
   memory: null,
@@ -469,13 +518,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   stagedAttachments: [],
   stagedFiles: [],
   notice: null,
-  settingsOpen: false,
-  settingsTab: "connection",
+  settingsTab: "general",
+  generalPreferences: DEFAULT_GENERAL_PREFERENCES,
   newAgentOpen: false,
 
   bootstrap: async () => {
     const [settings, connection] = await Promise.all([api.getSettings(), api.getConnection()]);
     set({ settings });
+    void get().loadGeneralPreferences();
     get().handleEvent({ type: "connection", state: connection });
     // Close the publish-before-subscribe window: the ready event can fire
     // BETWEEN the snapshot above and this line (subscription is attached
@@ -710,7 +760,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         break;
       case "menu":
         if (event.command === "new-chat") get().openChat(null);
-        else get().openSettings("connection");
+        else get().openSettings("general");
         break;
     }
   },
@@ -1958,7 +2008,40 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().loadMemory();
   },
 
-  openSettings: (tab) => set({ settingsOpen: true, settingsTab: tab }),
+  openSettings: (tab = "general") => {
+    set((state) => ({
+      view: "settings",
+      settingsTab: tab,
+      settingsReturnView: state.view === "settings" ? state.settingsReturnView : state.view,
+    }));
+    void get().loadGeneralPreferences();
+  },
+
+  closeSettings: () =>
+    set((state) => ({
+      view: state.settingsReturnView,
+      settingsReturnView: "chat",
+    })),
+
+  loadGeneralPreferences: async () => {
+    try {
+      const prefs = await api.getGeneralPreferences();
+      if (prefs) set({ generalPreferences: prefs });
+    } catch {
+      // Keep current/default preferences if bridge method is unavailable.
+    }
+  },
+
+  updateGeneralPreferences: async (update) => {
+    const previous = get().generalPreferences;
+    set({ generalPreferences: { ...previous, ...update } });
+    try {
+      const saved = await api.updateGeneralPreferences(update);
+      if (saved) set({ generalPreferences: saved });
+    } catch (error) {
+      set({ generalPreferences: previous, notice: errorMessage(error) });
+    }
+  },
 
   reconnect: () => {
     void api.reconnect();
@@ -2199,13 +2282,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((state) => ({ drafts: { ...state.drafts, [state.activeId ?? NEW_CHAT]: text } })),
 
   setNotice: (notice) => set({ notice }),
-  setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
   setNewAgentOpen: (newAgentOpen) => set({ newAgentOpen }),
   openAgentSettings: () =>
     set((state) => ({
       view: "agentSettings",
       agentSettingsReturnView:
-        state.view === "agentSettings" ? state.agentSettingsReturnView : state.view,
+        state.view === "agentSettings" || state.view === "settings"
+          ? state.agentSettingsReturnView
+          : state.view,
     })),
   closeAgentSettings: () =>
     set((state) => ({

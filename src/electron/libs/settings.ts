@@ -2,7 +2,15 @@ import { app, safeStorage } from "electron";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import type { AppSettings, BackendKind, PermissionMode, SavedConnection, SettingsUpdate } from "../types.js";
+import type {
+  AppSettings,
+  BackendKind,
+  GeneralSettings,
+  GeneralSettingsUpdate,
+  PermissionMode,
+  SavedConnection,
+  SettingsUpdate,
+} from "../types.js";
 
 /**
  * App settings, persisted as JSON in the user data directory.
@@ -40,6 +48,14 @@ export type StoredSettings = {
   readCursors?: Record<string, number>;
   /** OS notifications for approvals/completions (default on). */
   osNotifications?: boolean;
+  /** Show agent reasoning blocks in transcript (default on). */
+  showReasoning?: boolean;
+  /** Show context usage gauge in composer (default on). */
+  showContextGauge?: boolean;
+  /** Hide window to tray instead of quitting on close (default on). */
+  keepRunningInTray?: boolean;
+  /** Start app at OS login (default off). */
+  startAtLogin?: boolean;
   conversationCwds?: Record<string, string>;
   sharedServer?: { enabled: boolean; port: number };
   /** The reused sandbox-browse conversation (created once, persisted). */
@@ -379,6 +395,37 @@ export function forgetConversation(conversationId: string): void {
   const conversationCwds = { ...stored.conversationCwds };
   delete conversationCwds[conversationId];
   save({ ...stored, conversationCwds });
+}
+
+export const DEFAULT_GENERAL_SETTINGS: GeneralSettings = {
+  showReasoning: true,
+  showContextGauge: true,
+  keepRunningInTray: true,
+  osNotifications: true,
+  startAtLogin: false,
+};
+
+export function getGeneralSettings(): GeneralSettings {
+  const stored = load();
+  return {
+    showReasoning: stored.showReasoning ?? DEFAULT_GENERAL_SETTINGS.showReasoning,
+    showContextGauge: stored.showContextGauge ?? DEFAULT_GENERAL_SETTINGS.showContextGauge,
+    keepRunningInTray: stored.keepRunningInTray ?? DEFAULT_GENERAL_SETTINGS.keepRunningInTray,
+    osNotifications: stored.osNotifications ?? DEFAULT_GENERAL_SETTINGS.osNotifications,
+    startAtLogin: stored.startAtLogin ?? DEFAULT_GENERAL_SETTINGS.startAtLogin,
+  };
+}
+
+export function updateGeneralSettings(update: GeneralSettingsUpdate): GeneralSettings {
+  const stored = load();
+  const next: StoredSettings = { ...stored };
+  if (typeof update.showReasoning === "boolean") next.showReasoning = update.showReasoning;
+  if (typeof update.showContextGauge === "boolean") next.showContextGauge = update.showContextGauge;
+  if (typeof update.keepRunningInTray === "boolean") next.keepRunningInTray = update.keepRunningInTray;
+  if (typeof update.osNotifications === "boolean") next.osNotifications = update.osNotifications;
+  if (typeof update.startAtLogin === "boolean") next.startAtLogin = update.startAtLogin;
+  save(next);
+  return getGeneralSettings();
 }
 
 export function getScheduleKinds(): Record<string, { kind: "heartbeat" }> {

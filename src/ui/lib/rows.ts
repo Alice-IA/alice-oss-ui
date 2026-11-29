@@ -46,3 +46,16 @@ export function optimisticUserRow(
     ...(attachments && attachments.length > 0 ? { attachments } : {}),
   };
 }
+
+/** Filter transcript rows for display based on `showReasoning` without mutating stored rows. */
+export function visibleTranscriptRows(rows: ChatRow[], showReasoning: boolean): ChatRow[] {
+  return showReasoning ? rows : rows.filter((row) => row.kind !== "reasoning");
+}
+
+/** Whether the composer's ContextGauge should render for the current turn. */
+export function shouldShowContextGauge(
+  showContextGauge: boolean,
+  contextTokens: number | null,
+): boolean {
+  return showContextGauge && contextTokens !== null;
+}

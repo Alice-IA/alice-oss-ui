@@ -1,17 +1,28 @@
 import { useEffect, useState } from "react";
-import * as Dialog from "@radix-ui/react-dialog";
 import { useAppStore, type SettingsTab } from "../store";
-import type { AppSettings, BackendKind, SavedConnection, SettingsUpdate } from "../types";
+import type {
+  AppSettings,
+  BackendKind,
+  GeneralSettingsUpdate,
+  SavedConnection,
+  SettingsUpdate,
+} from "../types";
 import { ProvidersPanel } from "./ProvidersPanel";
-
-import { CloseIcon, Spinner } from "./icons";
-
-const TABS: Array<{ id: SettingsTab; label: string }> = [
-  { id: "connection", label: "Connection" },
-  { id: "providers", label: "Model providers" },
-];
+import { ArrowLeftIcon, CloseIcon, Spinner } from "./icons";
 
 const api = window.bridge;
+
+const NAV_ITEMS: Array<{ id: SettingsTab; label: string; beta?: boolean }> = [
+  { id: "general", label: "General" },
+  { id: "appearance", label: "Appearance" },
+  { id: "connection", label: "Connection" },
+  { id: "providers", label: "Model providers" },
+  { id: "backups", label: "Backups" },
+  { id: "mods", label: "Mods" },
+  { id: "intentions", label: "Intentions", beta: true },
+  { id: "diagnostics", label: "Diagnostics" },
+  { id: "about", label: "About" },
+];
 
 const BACKENDS: Array<{ kind: BackendKind; label: string; detail: string }> = [
   {
@@ -49,28 +60,115 @@ function Field({
   );
 }
 
-function SettingsForm({ settings, onClose }: { settings: AppSettings; onClose: () => void }) {
+function GeneralCheckboxRow({
+  label,
+  subtitle,
+  checked,
+  disabled = false,
+  note,
+  onChange,
+}: {
+  label: string;
+  subtitle: string;
+  checked: boolean;
+  disabled?: boolean;
+  note?: string;
+  onChange: (next: boolean) => void;
+}) {
+  return (
+    <label
+      className={`flex items-start gap-3 ${disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}
+    >
+      <input
+        type="checkbox"
+        checked={checked}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.checked)}
+        className="mt-1 h-4 w-4 shrink-0 rounded border-border accent-[var(--color-accent)]"
+      />
+      <span className="grid gap-0.5">
+        <span className="text-[14px] font-semibold text-ink-900">{label}</span>
+        <span className="text-[12px] leading-relaxed text-muted">{subtitle}</span>
+        {note && <span className="text-[12px] text-warning">{note}</span>}
+      </span>
+    </label>
+  );
+}
+
+function GeneralSection() {
+  const prefs = useAppStore((state) => state.generalPreferences);
+  const loadGeneralPreferences = useAppStore((state) => state.loadGeneralPreferences);
+  const updateGeneralPreferences = useAppStore((state) => state.updateGeneralPreferences);
+
+  useEffect(() => {
+    void loadGeneralPreferences();
+  }, [loadGeneralPreferences]);
+
+  const toggle = (patch: GeneralSettingsUpdate) => {
+    void updateGeneralPreferences(patch);
+  };
+
+  const versionLabel = prefs.appVersion ? `Alice Desktop ${prefs.appVersion}` : "Alice Desktop";
+
+  return (
+    <div className="grid gap-6">
+      <h2 className="text-base font-semibold text-ink-900">General</h2>
+
+      <div className="grid gap-5">
+        <GeneralCheckboxRow
+          label="Show the agent's reasoning"
+          subtitle="The Thought sections in chat. The agent still reasons when they are hidden."
+          checked={prefs.showReasoning}
+          onChange={(showReasoning) => toggle({ showReasoning })}
+        />
+
+        <GeneralCheckboxRow
+          label="Show how full the context is"
+          subtitle="A small gauge by the message box, with token usage when you click it."
+          checked={prefs.showContextGauge}
+          onChange={(showContextGauge) => toggle({ showContextGauge })}
+        />
+
+        <GeneralCheckboxRow
+          label="Keep running in the tray when closed"
+          subtitle="The close button hides Alice by the clock, so your agent stays reachable. Quit from the tray icon."
+          checked={prefs.keepRunningInTray}
+          onChange={(keepRunningInTray) => toggle({ keepRunningInTray })}
+        />
+
+        <GeneralCheckboxRow
+          label="Notifications"
+          subtitle="When Alice isn't in front: when your agent replies, or needs your approval or an answer."
+          checked={prefs.osNotifications}
+          onChange={(osNotifications) => toggle({ osNotifications })}
+        />
+
+        <GeneralCheckboxRow
+          label="Start Alice Desktop when Windows starts"
+          subtitle="It opens quietly in the tray, so your agent is reachable without opening the window. Works in the installed app."
+          checked={prefs.loginItem.supported ? prefs.startAtLogin : false}
+          disabled={!prefs.loginItem.supported}
+          note={!prefs.loginItem.supported ? prefs.loginItem.reason : undefined}
+          onChange={(startAtLogin) => toggle({ startAtLogin })}
+        />
+      </div>
+
+      <p className="text-xs text-muted">
+        {versionLabel}. Updates download by themselves in the installed app.
+      </p>
+    </div>
+  );
+}
+
+function ConnectionPanel({ settings }: { settings: AppSettings }) {
   const connection = useAppStore((state) => state.connection);
   const saveSettings = useAppStore((state) => state.saveSettings);
   const reconnect = useAppStore((state) => state.reconnect);
-  // Re-fetch settings-derived state when the dialog (re)opens — the ghost
-  // `open` dep referenced the outer component's binding (invalid dep).
-  const settingsOpen = useAppStore((state) => state.settingsOpen);
 
   const [backend, setBackend] = useState(settings.backend);
   const [mode, setMode] = useState<"local" | "remote-env" | "cloud-only">("local");
   const [remoteEnv, setRemoteEnv] = useState<{ running: boolean } | null>(null);
   const [envName, setEnvName] = useState("");
-
-
-  useEffect(() => {
-    void window.bridge.getRemoteEnvName().then(setEnvName);
-  }, [settingsOpen]);
-
-  useEffect(() => {
-    void window.bridge.getExecutionMode().then((m) => setMode(m));
-    void window.bridge.getRemoteEnvStatus().then(setRemoteEnv);
-  }, [settingsOpen]);
   const [apiKey, setApiKey] = useState("");
   const [apiBaseUrl, setApiBaseUrl] = useState(settings.apiBaseUrl);
   const [serverUrl, setServerUrl] = useState(settings.serverUrl);
@@ -84,10 +182,19 @@ function SettingsForm({ settings, onClose }: { settings: AppSettings; onClose: (
   const [savedConnections, setSavedConnections] = useState<SavedConnection[]>([]);
   const [saveName, setSaveName] = useState("");
   const [saving, setSaving] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    void api.getRemoteEnvName().then(setEnvName);
+    void api.getExecutionMode().then((m) => setMode(m));
+    void api.getRemoteEnvStatus().then(setRemoteEnv);
+    void api.listSavedConnections().then(setSavedConnections);
+  }, []);
 
   const save = async () => {
     setSaving(true);
+    setSavedNotice(false);
     setError(null);
     const update: SettingsUpdate = { backend };
     if (backend === "cloud") {
@@ -103,18 +210,18 @@ function SettingsForm({ settings, onClose }: { settings: AppSettings; onClose: (
       update.composioApiKey = composioApiKey.trim();
     }
     try {
-      const savedMode = await window.bridge.getExecutionMode();
-      if (mode !== savedMode) await window.bridge.setExecutionMode(mode);
-      const savedName = await window.bridge.getRemoteEnvName();
+      const savedMode = await api.getExecutionMode();
+      if (mode !== savedMode) await api.setExecutionMode(mode);
+      const savedName = await api.getRemoteEnvName();
       if (envName.trim() !== savedName) {
-        const applied = await window.bridge.setRemoteEnvName({ name: envName.trim() });
+        const applied = await api.setRemoteEnvName({ name: envName.trim() });
         setEnvName(applied);
       }
       await saveSettings(update);
       setApiKey("");
       setServerToken("");
       setComposioApiKey("");
-      onClose();
+      setSavedNotice(true);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
     } finally {
@@ -148,10 +255,6 @@ function SettingsForm({ settings, onClose }: { settings: AppSettings; onClose: (
 
   const canSave = backend !== "remote" || serverUrl.trim().length > 0;
 
-  useEffect(() => {
-    void api.listSavedConnections().then(setSavedConnections);
-  }, [settingsOpen]);
-
   const persistConnection = async (name: string) => {
     setSavedConnections(await api.saveCurrentConnection(name));
     setSaveName("");
@@ -159,7 +262,8 @@ function SettingsForm({ settings, onClose }: { settings: AppSettings; onClose: (
 
   return (
     <form
-      className="mt-4 grid gap-5"
+      className="grid gap-5"
+      onChange={() => setSavedNotice(false)}
       onSubmit={(event) => {
         event.preventDefault();
         if (canSave) void save();
@@ -171,7 +275,8 @@ function SettingsForm({ settings, onClose }: { settings: AppSettings; onClose: (
           {
             id: "local",
             label: "Private server (this app)",
-            detail: "The app runs its own agent server on this computer. Full local file access. Server stops when the app closes.",
+            detail:
+              "The app runs its own agent server on this computer. Full local file access. Server stops when the app closes.",
           },
           {
             id: "remote-env",
@@ -183,7 +288,8 @@ function SettingsForm({ settings, onClose }: { settings: AppSettings; onClose: (
           {
             id: "cloud-only",
             label: "Neither — connect only",
-            detail: "The app runs nothing locally. Sessions execute in the cloud sandbox or on any Letta remote you have running (picked per conversation) — never this machine's files.",
+            detail:
+              "The app runs nothing locally. Sessions execute in the cloud sandbox or on any Letta remote you have running (picked per conversation) — never this machine's files.",
           },
         ] as const).map((option) => (
           <label
@@ -218,8 +324,8 @@ function SettingsForm({ settings, onClose }: { settings: AppSettings; onClose: (
             <span className="self-center text-xs text-muted">applied when you Save</span>
           </div>
           <p className="text-xs text-muted">
-            The name this computer registers under. Saving applies it and restarts the
-            registration; other clients pick it from their environment picker.
+            The name this computer registers under. Saving applies it and restarts the registration;
+            other clients pick it from their environment picker.
           </p>
         </div>
       )}
@@ -252,7 +358,8 @@ function SettingsForm({ settings, onClose }: { settings: AppSettings; onClose: (
           className="rounded-xl border border-warning/30 bg-warning-light px-3.5 py-2.5 text-xs text-warning"
         >
           "Neither — connect only" requires Letta Cloud credentials and only applies to Letta Cloud.
-          With "Self-hosted server" selected, the app will connect directly to your self-hosted server URL.
+          With "Self-hosted server" selected, the app will connect directly to your self-hosted
+          server URL.
         </div>
       )}
       {backend === "remote" && mode === "remote-env" && (
@@ -260,8 +367,8 @@ function SettingsForm({ settings, onClose }: { settings: AppSettings; onClose: (
           role="alert"
           className="rounded-xl border border-warning/30 bg-warning-light px-3.5 py-2.5 text-xs text-warning"
         >
-          "App starts a Letta remote" only applies to Letta Cloud. With "Self-hosted server" selected,
-          the app will connect directly to your self-hosted server URL.
+          "App starts a Letta remote" only applies to Letta Cloud. With "Self-hosted server"
+          selected, the app will connect directly to your self-hosted server URL.
         </div>
       )}
       {backend === "local" && (mode === "cloud-only" || mode === "remote-env") && (
@@ -269,35 +376,31 @@ function SettingsForm({ settings, onClose }: { settings: AppSettings; onClose: (
           role="alert"
           className="rounded-xl border border-warning/30 bg-warning-light px-3.5 py-2.5 text-xs text-warning"
         >
-          This execution mode requires Letta Cloud credentials and routes sessions through Letta Cloud
-          instead of storing agents locally on this computer.
+          This execution mode requires Letta Cloud credentials and routes sessions through Letta
+          Cloud instead of storing agents locally on this computer.
         </div>
       )}
 
       {savedConnections.length > 0 && (
         <fieldset className="grid gap-2">
           <legend className="mb-1 text-xs font-medium text-ink-700">Saved connections</legend>
-          {savedConnections.map((connection) => (
+          {savedConnections.map((conn) => (
             <div
-              key={connection.id}
+              key={conn.id}
               className="flex items-center gap-3 rounded-xl border border-border px-3.5 py-2.5"
             >
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium text-ink-900">
-                  {connection.name}
-                </span>
+                <span className="block truncate text-sm font-medium text-ink-900">{conn.name}</span>
                 <span className="block truncate font-mono text-[11px] text-muted">
-                  {connection.backend === "remote" && (connection.serverUrl ?? "remote")}
-                  {connection.backend === "cloud" && (connection.apiBaseUrl || "api.letta.com")}
-                  {connection.backend === "local" && "this computer"}
+                  {conn.backend === "remote" && (conn.serverUrl ?? "remote")}
+                  {conn.backend === "cloud" && (conn.apiBaseUrl || "api.letta.com")}
+                  {conn.backend === "local" && "this computer"}
                 </span>
               </span>
               <button
                 type="button"
                 onClick={() => {
-                  void api.switchSavedConnection({ id: connection.id });
-                  // The main process reconnects; the store picks up the new
-                  // connection state through `connection` events.
+                  void api.switchSavedConnection({ id: conn.id });
                   window.location.reload();
                 }}
                 className="rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-ink-900 hover:bg-surface-tertiary"
@@ -306,9 +409,11 @@ function SettingsForm({ settings, onClose }: { settings: AppSettings; onClose: (
               </button>
               <button
                 type="button"
-                onClick={() => void api.deleteSavedConnection({ id: connection.id }).then(setSavedConnections)}
+                onClick={() =>
+                  void api.deleteSavedConnection({ id: conn.id }).then(setSavedConnections)
+                }
                 className="rounded-lg px-2 py-1.5 text-xs font-medium text-muted hover:text-ink-900"
-                aria-label={`Delete ${connection.name}`}
+                aria-label={`Delete ${conn.name}`}
               >
                 <CloseIcon className="h-4 w-4" />
               </button>
@@ -330,14 +435,14 @@ function SettingsForm({ settings, onClose }: { settings: AppSettings; onClose: (
             type="button"
             disabled={saveName.trim().length === 0}
             onClick={() => void persistConnection(saveName)}
-            className="rounded-lg border border-border px-3 py-1.5 text-sm font-medium text-ink-900 disabled:opacity-50 hover:bg-surface-tertiary"
+            className="rounded-lg border border-border px-3 py-1.5 text-sm font-medium text-ink-900 hover:bg-surface-tertiary disabled:opacity-50"
           >
             Save
           </button>
         </div>
         <p className="text-xs text-muted">
-          Snapshots the backend, URL, and credentials above under a name you pick. Switching
-          applies the snapshot and reconnects.
+          Snapshots the backend, URL, and credentials above under a name you pick. Switching applies
+          the snapshot and reconnects.
         </p>
       </div>
 
@@ -457,6 +562,8 @@ function SettingsForm({ settings, onClose }: { settings: AppSettings; onClose: (
         <div className="min-w-0 flex-1 text-xs" role="status">
           {error ? (
             <span className="text-error">{error}</span>
+          ) : savedNotice ? (
+            <span className="text-success">Saved</span>
           ) : !connection || connection.status === "connecting" ? (
             <span className="flex items-center gap-2 text-muted">
               <Spinner className="h-3 w-3" />
@@ -473,10 +580,8 @@ function SettingsForm({ settings, onClose }: { settings: AppSettings; onClose: (
             </span>
           )}
         </div>
-        <button type="button" className="button-secondary" onClick={onClose}>
-          Discard
-        </button>
         <button type="submit" className="button-primary" disabled={!canSave || saving}>
+          {saving && <Spinner className="h-3.5 w-3.5" />}
           Save
         </button>
       </div>
@@ -484,52 +589,101 @@ function SettingsForm({ settings, onClose }: { settings: AppSettings; onClose: (
   );
 }
 
-export function SettingsDialog() {
-  const open = useAppStore((state) => state.settingsOpen);
+function PlaceholderSection({ label, beta }: { label: string; beta?: boolean }) {
+  return (
+    <div className="grid gap-3">
+      <div className="flex items-center gap-2">
+        <h2 className="text-base font-semibold text-ink-900">{label}</h2>
+        {beta && (
+          <span className="rounded bg-surface-tertiary px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted">
+            BETA
+          </span>
+        )}
+      </div>
+      <p className="text-sm text-muted">This section is not available yet.</p>
+    </div>
+  );
+}
+
+export function SettingsView() {
   const tab = useAppStore((state) => state.settingsTab);
   const settings = useAppStore((state) => state.settings);
-  const setSettingsOpen = useAppStore((state) => state.setSettingsOpen);
   const openSettings = useAppStore((state) => state.openSettings);
+  const closeSettings = useAppStore((state) => state.closeSettings);
+
+  const activeItem = NAV_ITEMS.find((item) => item.id === tab) ?? NAV_ITEMS[0]!;
 
   return (
-    <Dialog.Root open={open} onOpenChange={setSettingsOpen}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px]" />
-        <Dialog.Content
-          aria-describedby={undefined}
-          className="fixed left-1/2 top-1/2 z-50 max-h-[calc(100%-2rem)] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-border bg-surface p-5 shadow-elevated focus:outline-none"
+    <main className="flex min-w-0 flex-1 flex-col bg-surface">
+      <header className="app-drag relative flex h-12 shrink-0 items-center justify-center border-b border-border px-6">
+        <button
+          type="button"
+          onClick={closeSettings}
+          aria-label="Back"
+          title="Back"
+          className="absolute left-4 inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[13px] text-muted transition-colors hover:bg-ink-900/5 hover:text-ink-900"
         >
-          <div className="flex items-center justify-between">
-            <Dialog.Title className="text-base font-semibold text-ink-900">Settings</Dialog.Title>
-            <Dialog.Close
-              aria-label="Close"
-              className="rounded-lg p-1.5 text-muted hover:bg-surface-tertiary hover:text-ink-800"
-            >
-              <CloseIcon className="h-4 w-4" />
-            </Dialog.Close>
-          </div>
-          <div role="tablist" className="mt-3 flex gap-1 border-b border-border">
-            {TABS.map((item) => (
+          <ArrowLeftIcon className="h-4 w-4" />
+        </button>
+        <span className="truncate text-[13px] font-medium text-ink-900">Settings</span>
+      </header>
+
+      <div className="flex min-h-0 flex-1">
+        <nav
+          aria-label="Settings sections"
+          className="flex w-[200px] shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-border px-3 py-4"
+        >
+          {NAV_ITEMS.map((item) => {
+            const active = item.id === tab;
+            return (
               <button
                 key={item.id}
                 type="button"
-                role="tab"
-                aria-selected={tab === item.id}
                 onClick={() => openSettings(item.id)}
-                className={`-mb-px border-b-2 px-3 py-2 text-sm transition-colors ${tab === item.id ? "border-accent font-medium text-ink-900" : "border-transparent text-muted hover:text-ink-800"}`}
+                aria-current={active ? "page" : undefined}
+                className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
+                  active
+                    ? "bg-ink-900/8 font-medium text-ink-900"
+                    : "text-muted hover:bg-ink-900/5 hover:text-ink-800"
+                }`}
               >
-                {item.label}
+                <span className="truncate">{item.label}</span>
+                {item.beta && (
+                  <span className="shrink-0 rounded bg-surface-tertiary px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted">
+                    BETA
+                  </span>
+                )}
               </button>
-            ))}
-          </div>
-          {/* Mounted per open so the form always starts from the saved settings. */}
-          {open && tab === "connection" && settings && (
-            <SettingsForm settings={settings} onClose={() => setSettingsOpen(false)} />
-          )}
-          {open && tab === "providers" && <ProvidersPanel />}
+            );
+          })}
+        </nav>
 
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+        <div className="min-w-0 flex-1 overflow-y-auto">
+          <div className="mx-auto w-full max-w-3xl px-6 pb-12 pt-6">
+            {tab === "general" ? (
+              <GeneralSection />
+            ) : tab === "connection" ? (
+              <div className="grid gap-4">
+                <h2 className="text-base font-semibold text-ink-900">Connection</h2>
+                {settings ? (
+                  <ConnectionPanel settings={settings} />
+                ) : (
+                  <div className="flex justify-center py-10">
+                    <Spinner className="h-5 w-5 text-muted" />
+                  </div>
+                )}
+              </div>
+            ) : tab === "providers" ? (
+              <div className="grid gap-2">
+                <h2 className="text-base font-semibold text-ink-900">Model providers</h2>
+                <ProvidersPanel />
+              </div>
+            ) : (
+              <PlaceholderSection label={activeItem.label} beta={activeItem.beta} />
+            )}
+          </div>
+        </div>
+      </div>
+    </main>
   );
 }

@@ -45,6 +45,8 @@ const METHODS = [
   "markAllConversationsRead",
   "getOsNotifications",
   "setOsNotifications",
+  "getGeneralPreferences",
+  "updateGeneralPreferences",
   "getDefaultDirectory",
   "getTargetFolder",
   "setTargetFolder",

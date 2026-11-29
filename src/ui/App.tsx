@@ -9,7 +9,7 @@ import { MemoryView } from "./components/MemoryView";
 import { SchedulesView } from "./components/SchedulesView";
 import { SkillsView } from "./components/SkillsView";
 import { NewAgentDialog } from "./components/NewAgentDialog";
-import { SettingsDialog } from "./components/SettingsDialog";
+import { SettingsView } from "./components/SettingsView";
 import { Sidebar } from "./components/Sidebar";
 import { CloseIcon } from "./components/icons";
 import { useAppStore } from "./store";
@@ -77,10 +77,11 @@ export default function App() {
         <ConnectorsView key={agentId} />
       ) : view === "agentSettings" ? (
         <AgentSettingsView key={agentId} />
+      ) : view === "settings" ? (
+        <SettingsView />
       ) : (
         <ChatView />
       )}
-      <SettingsDialog />
       <NewAgentDialog />
       <AuthBanner />
       <Notice />

@@ -128,6 +128,25 @@ function createBridge() {
     markConversationRead: vi.fn().mockResolvedValue({}),
     getOsNotifications: vi.fn().mockResolvedValue(true),
     setOsNotifications: vi.fn().mockResolvedValue(true),
+    getGeneralPreferences: vi.fn().mockResolvedValue({
+      showReasoning: true,
+      showContextGauge: true,
+      keepRunningInTray: true,
+      osNotifications: true,
+      startAtLogin: false,
+      loginItem: { openAtLogin: false, supported: true },
+      appVersion: "0.3.0",
+    }),
+    updateGeneralPreferences: vi.fn(async (patch) => ({
+      showReasoning: true,
+      showContextGauge: true,
+      keepRunningInTray: true,
+      osNotifications: true,
+      startAtLogin: false,
+      loginItem: { openAtLogin: false, supported: true },
+      appVersion: "0.3.0",
+      ...patch,
+    })),
     markAllConversationsRead: vi.fn().mockResolvedValue({}),
     listSchedules: vi.fn().mockResolvedValue([]),
     createSchedule: vi.fn(),
@@ -608,5 +627,34 @@ describe("skills", () => {
     state().handleEvent({ type: "turn.finished", conversationId: "conv-1" });
     await flush();
     expect(bridge.listSkills).toHaveBeenCalledWith("agent-2");
+  });
+});
+
+describe("app settings page", () => {
+  beforeEach(connect);
+
+  it("opens as a full-page view, switches tabs, returns to the previous view, and updates general preferences", async () => {
+    state().openMemory();
+    expect(state().view).toBe("memory");
+
+    state().openSettings("general");
+    expect(state().view).toBe("settings");
+    expect(state().settingsTab).toBe("general");
+
+    state().openSettings("intentions");
+    expect(state().settingsTab).toBe("intentions");
+
+    await state().updateGeneralPreferences({ showReasoning: false, showContextGauge: false });
+    expect(bridge.updateGeneralPreferences).toHaveBeenCalledWith({
+      showReasoning: false,
+      showContextGauge: false,
+    });
+    expect(state().generalPreferences).toMatchObject({
+      showReasoning: false,
+      showContextGauge: false,
+    });
+
+    state().closeSettings();
+    expect(state().view).toBe("memory");
   });
 });

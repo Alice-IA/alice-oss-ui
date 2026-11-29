@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { visibleTranscriptRows } from "../lib/rows";
 import { EMPTY_CHAT, NEW_CHAT, selectCwd, useAppStore } from "../store";
 import type { ChatRow } from "../types";
 import { ApprovalPanel } from "./ApprovalPanel";
@@ -116,8 +117,10 @@ export function ChatView() {
   const cwd = useAppStore((state) => selectCwd(state, activeId ?? NEW_CHAT));
   const loadHistory = useAppStore((state) => state.loadHistory);
   const respondApproval = useAppStore((state) => state.respondApproval);
+  const showReasoning = useAppStore((state) => state.generalPreferences.showReasoning);
 
   const rows: ChatRow[] = activeId ? chat.rows : pendingFirstMessage ? [pendingFirstMessage] : [];
+  const visibleRows = visibleTranscriptRows(rows, showReasoning);
   const running = activeId ? chat.running : pendingFirstMessage !== null;
   const activity = activeId ? chat.activity : pendingFirstMessage ? "Starting" : null;
   const approval = activeId ? chat.approvals[0] : undefined;
@@ -216,13 +219,13 @@ export function ChatView() {
                 Load earlier messages
               </button>
             )}
-            {rows.map((row, index) => (
+            {visibleRows.map((row, index) => (
               <TranscriptRow
                 key={row.key}
                 row={row}
                 cwd={cwd}
                 running={running}
-                active={running && index === rows.length - 1}
+                active={running && index === visibleRows.length - 1}
               />
             ))}
             {running && activity && (

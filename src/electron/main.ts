@@ -2,22 +2,122 @@ import {
   app,
   BrowserWindow,
   Menu,
+  nativeImage,
   nativeTheme,
   shell,
+  Tray,
   type MenuItemConstructorOptions,
 } from "electron";
 import { execFileSync, execSync } from "node:child_process";
 import { join } from "node:path";
 import { broadcast, registerIpc } from "./ipc.js";
 import { disconnect, initRuntime } from "./libs/runtime.js";
-import type { AppEvent } from "./types.js";
+import { getGeneralSettings } from "./libs/settings.js";
+import type { AppEvent, LoginItemStatus } from "./types.js";
 import { DEV_URL, getIconPath, getPreloadPath, getUIPath, isAppUrl, isDev } from "./util.js";
 
 const isMac = process.platform === "darwin";
 const QUIT_TIMEOUT_MS = 3_000;
 
 let mainWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let forceQuit = false;
 let quitting = false;
+
+function isPortableBuild(): boolean {
+  return Boolean(process.env.PORTABLE_EXECUTABLE_DIR || process.env.PORTABLE_EXECUTABLE_FILE);
+}
+
+function getLoginItemStatus(): LoginItemStatus {
+  if (isPortableBuild()) {
+    return {
+      openAtLogin: false,
+      supported: false,
+      reason: "Works in the installed app; unavailable in the portable build.",
+    };
+  }
+  try {
+    const current = app.getLoginItemSettings();
+    return {
+      openAtLogin: Boolean(current.openAtLogin),
+      supported: true,
+    };
+  } catch {
+    return {
+      openAtLogin: false,
+      supported: false,
+      reason: "Start at login is not available on this system.",
+    };
+  }
+}
+
+function setLoginItemEnabled(enabled: boolean): LoginItemStatus {
+  if (isPortableBuild()) {
+    return {
+      openAtLogin: false,
+      supported: false,
+      reason: "Works in the installed app; unavailable in the portable build.",
+    };
+  }
+  try {
+    app.setLoginItemSettings({ openAtLogin: enabled });
+    const actual = Boolean(app.getLoginItemSettings().openAtLogin);
+    if (actual !== enabled) {
+      return {
+        openAtLogin: actual,
+        supported: false,
+        reason: "Start at login is not supported in this build.",
+      };
+    }
+    return { openAtLogin: actual, supported: true };
+  } catch {
+    return {
+      openAtLogin: false,
+      supported: false,
+      reason: "Start at login is not available on this system.",
+    };
+  }
+}
+
+function showMainWindow(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+  if (!mainWindow) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function createTray(): void {
+  try {
+    const icon = nativeImage.createFromPath(getIconPath());
+    if (icon.isEmpty()) {
+      tray = null;
+      return;
+    }
+    if (isMac) icon.setTemplateImage(true);
+    const instance = new Tray(icon);
+    instance.setToolTip("Alice Desktop");
+    instance.setContextMenu(
+      Menu.buildFromTemplate([
+        { label: "Open Alice Desktop", click: () => showMainWindow() },
+        { type: "separator" },
+        {
+          label: "Quit",
+          click: () => {
+            forceQuit = true;
+            app.quit();
+          },
+        },
+      ]),
+    );
+    instance.on("click", () => showMainWindow());
+    instance.on("double-click", () => showMainWindow());
+    tray = instance;
+  } catch (error) {
+    console.warn("[tray] failed to create tray icon; using normal close behavior:", error);
+    tray = null;
+  }
+}
 
 /** In development, a `.env` in the project root provides connection defaults. */
 function loadDevEnv(): void {
@@ -135,7 +235,21 @@ function createWindow(): void {
     webPreferences: { preload: getPreloadPath() },
   });
 
-  mainWindow.once("ready-to-show", () => mainWindow?.show());
+  mainWindow.once("ready-to-show", () => {
+    const openedQuietly =
+      (process.argv.includes("--hidden") || app.getLoginItemSettings().wasOpenedAtLogin) &&
+      tray !== null &&
+      !tray.isDestroyed() &&
+      getGeneralSettings().keepRunningInTray;
+    if (!openedQuietly) mainWindow?.show();
+  });
+  mainWindow.on("close", (event) => {
+    if (forceQuit) return;
+    if (tray && !tray.isDestroyed() && getGeneralSettings().keepRunningInTray) {
+      event.preventDefault();
+      mainWindow?.hide();
+    }
+  });
   mainWindow.on("closed", () => {
     mainWindow = null;
   });
@@ -174,21 +288,21 @@ if (!app.requestSingleInstanceLock()) {
   if (process.platform === "win32") app.setAppUserModelId("dev.argusai.alice");
 
   app.on("second-instance", () => {
-    if (!mainWindow) return;
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.focus();
+    showMainWindow();
   });
 
   void app.whenReady().then(() => {
     loadDevEnv();
     inheritShellPath();
     Menu.setApplicationMenu(buildMenu());
-    registerIpc();
+    registerIpc({ loginItem: { getLoginItemStatus, setLoginItemEnabled } });
     initRuntime(broadcast);
+    createTray();
     createWindow();
 
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
+      else showMainWindow();
     });
   });
 
@@ -208,9 +322,14 @@ app.on("window-all-closed", () => {
   // Stop running turns and the Letta runtime, then exit. `app.exit` is used
   // for the second step because the quit sequence was already interrupted once.
   app.on("before-quit", (event) => {
+    forceQuit = true;
     event.preventDefault();
     if (quitting) return;
     quitting = true;
+    if (tray && !tray.isDestroyed()) {
+      tray.destroy();
+      tray = null;
+    }
     const timeout = new Promise((resolve) => setTimeout(resolve, QUIT_TIMEOUT_MS));
     void Promise.race([disconnect(), timeout]).finally(() => {
       // app.exit() does NOT emit will-quit — stop the registration here or

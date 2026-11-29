@@ -593,7 +593,7 @@ export function Sidebar() {
         <ConnectionBadge connection={connection} />
         <button
           type="button"
-          onClick={() => openSettings("connection")}
+          onClick={() => openSettings("general")}
           aria-label="Settings"
           title="Settings"
           className="shrink-0 rounded-lg p-1.5 text-muted hover:bg-ink-900/8 hover:text-ink-800 transition-colors"

@@ -46,6 +46,27 @@ export type SettingsUpdate = {
   lastConversationByAgent?: Record<string, string>;
 };
 
+export type GeneralSettings = {
+  showReasoning: boolean;
+  showContextGauge: boolean;
+  keepRunningInTray: boolean;
+  osNotifications: boolean;
+  startAtLogin: boolean;
+};
+
+export type GeneralSettingsUpdate = Partial<GeneralSettings>;
+
+export type LoginItemStatus = {
+  openAtLogin: boolean;
+  supported: boolean;
+  reason?: string;
+};
+
+export type GeneralPreferences = GeneralSettings & {
+  loginItem: LoginItemStatus;
+  appVersion: string;
+};
+
 import type { ComputerSummary, ComputerSelectorField, ConversationEnv } from "./libs/env.js";
 export type { ComputerSummary, ComputerSelectorField, ConversationEnv };
 /** A saved connection: a named snapshot of the flat connection settings. */
@@ -534,6 +555,8 @@ export type AppRequests = {
   }): Record<string, number>;
   getOsNotifications(): boolean;
   setOsNotifications(input: { enabled: boolean }): boolean;
+  getGeneralPreferences(): GeneralPreferences;
+  updateGeneralPreferences(update: GeneralSettingsUpdate): GeneralPreferences;
   getDefaultDirectory(input: {
     selector: import("@letta-ai/letta-agent-sdk").ComputerSelector | null;
   }): string;

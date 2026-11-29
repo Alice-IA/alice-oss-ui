@@ -268,3 +268,45 @@ describe("legacy settings migration", () => {
     expect(settings.getConnectionConfig().backend).toBe("cloud");
   });
 });
+
+describe("general settings", () => {
+  it("returns the documented defaults when nothing is saved", () => {
+    expect(settings.getGeneralSettings()).toEqual({
+      showReasoning: true,
+      showContextGauge: true,
+      keepRunningInTray: true,
+      osNotifications: true,
+      startAtLogin: false,
+    });
+  });
+
+  it("persists every general boolean flag across an app restart", async () => {
+    settings.updateGeneralSettings({
+      showReasoning: false,
+      showContextGauge: false,
+      keepRunningInTray: false,
+      osNotifications: false,
+      startAtLogin: true,
+    });
+
+    await restart();
+
+    expect(settings.getGeneralSettings()).toEqual({
+      showReasoning: false,
+      showContextGauge: false,
+      keepRunningInTray: false,
+      osNotifications: false,
+      startAtLogin: true,
+    });
+
+    settings.updateGeneralSettings({ showReasoning: true });
+    await restart();
+    expect(settings.getGeneralSettings()).toEqual({
+      showReasoning: true,
+      showContextGauge: false,
+      keepRunningInTray: false,
+      osNotifications: false,
+      startAtLogin: true,
+    });
+  });
+});
