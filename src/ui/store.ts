@@ -33,7 +33,9 @@ import type {
   GeneralPreferences,
   GeneralSettingsUpdate,
   InstalledSkill,
+  MemoryActivityCommit,
   MemoryFile,
+  MemoryGraph,
   ModelOption,
   ProviderSummary,
   SettingsUpdate,
@@ -104,7 +106,17 @@ export type MemoryState = {
   /** False for agents that do not use file-based memory. */
   enabled: boolean;
   files: MemoryFile[];
+  graph: MemoryGraph;
 };
+
+export type MemoryActivityState = {
+  loading: boolean;
+  loaded: boolean;
+  error: string | null;
+  commits: MemoryActivityCommit[];
+};
+
+const EMPTY_MEMORY_GRAPH: MemoryGraph = { nodes: [], edges: [] };
 
 export type FolderChildrenState = {
   folders: string[];
@@ -283,6 +295,7 @@ type AppState = {
   agentAvatars: Record<string, string | null>;
   schedulesFromChat: boolean;
   memory: MemoryState | null;
+  memoryActivityByAgent: Record<string, MemoryActivityState>;
   filesByRoot: Record<string, FilesRootState>;
   installedSkills: InstalledSkill[];
   skills: AvailableSkill[];
@@ -387,6 +400,7 @@ type AppState = {
   enableSkill: (skillPath: string) => Promise<string>;
   disableSkill: (name: string) => Promise<string>;
   loadMemory: () => Promise<void>;
+  loadMemoryActivity: (force?: boolean) => Promise<void>;
   saveMemoryFile: (path: string, content: string) => Promise<void>;
   deleteMemoryFile: (path: string) => Promise<void>;
   openSettings: (tab?: SettingsTab) => void;
@@ -502,6 +516,7 @@ const CLEARED = {
   agentAvatars: {},
   schedulesFromChat: false,
   memory: null,
+  memoryActivityByAgent: {},
   filesByRoot: {},
   installedSkills: [],
   skills: [],
@@ -695,7 +710,10 @@ export const useAppStore = create<AppState>((set, get) => ({
           };
         });
         // The agent may have rewritten its memory during the turn.
-        if (get().view === "memory") void get().loadMemory();
+        if (get().view === "memory") {
+          void get().loadMemory();
+          void get().loadMemoryActivity(true);
+        }
         if (get().view === "skills") void get().loadSkills();
         break;
       case "approval.requested":
@@ -1203,6 +1221,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   openMemory: () => {
     set({ view: "memory" });
     if (!get().memory) void get().loadMemory();
+    const agentId = get().agentId;
+    if (agentId && !get().memoryActivityByAgent[agentId]?.loaded) {
+      void get().loadMemoryActivity();
+    }
   },
 
   openSchedules: () => {
@@ -1995,24 +2017,103 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!agentId) return;
     if (selectIsCloudOnly(get())) {
       set({
-        memory: { enabled: true, files: [], loading: false, error: cloudOnlyMessage("Memory") },
+        memory: {
+          enabled: true,
+          files: [],
+          graph: EMPTY_MEMORY_GRAPH,
+          loading: false,
+          error: cloudOnlyMessage("Memory"),
+        },
       });
       return;
     }
     set((state) => ({
-      memory: { ...(state.memory ?? { enabled: true, files: [] }), loading: true, error: null },
+      memory: {
+        ...(state.memory ?? { enabled: true, files: [], graph: EMPTY_MEMORY_GRAPH }),
+        loading: true,
+        error: null,
+      },
     }));
     try {
       const overview = await api.listMemory(agentId);
-      if (get().agentId === agentId) set({ memory: { ...overview, loading: false, error: null } });
+      if (get().agentId === agentId) {
+        set({
+          memory: {
+            enabled: overview.enabled,
+            files: overview.files,
+            graph: overview.graph ?? EMPTY_MEMORY_GRAPH,
+            loading: false,
+            error: null,
+          },
+        });
+      }
     } catch (error) {
       if (get().agentId !== agentId) return;
       set((state) => ({
         memory: {
           enabled: state.memory?.enabled ?? true,
           files: state.memory?.files ?? [],
+          graph: state.memory?.graph ?? EMPTY_MEMORY_GRAPH,
           loading: false,
           error: selectIsCloudOnly(get()) ? cloudOnlyMessage("Memory") : errorMessage(error),
+        },
+      }));
+    }
+  },
+
+  loadMemoryActivity: async (force = false) => {
+    const { agentId } = get();
+    if (!agentId) return;
+    if (selectIsCloudOnly(get())) {
+      set((state) => ({
+        memoryActivityByAgent: {
+          ...state.memoryActivityByAgent,
+          [agentId]: {
+            loading: false,
+            loaded: true,
+            error: cloudOnlyMessage("Memory"),
+            commits: [],
+          },
+        },
+      }));
+      return;
+    }
+    const existing = get().memoryActivityByAgent[agentId];
+    if (!force && (existing?.loaded || existing?.loading)) return;
+    set((state) => ({
+      memoryActivityByAgent: {
+        ...state.memoryActivityByAgent,
+        [agentId]: {
+          loading: true,
+          loaded: existing?.loaded ?? false,
+          error: null,
+          commits: existing?.commits ?? [],
+        },
+      },
+    }));
+    try {
+      const commits = await api.listMemoryActivity(agentId, force);
+      set((state) => ({
+        memoryActivityByAgent: {
+          ...state.memoryActivityByAgent,
+          [agentId]: {
+            loading: false,
+            loaded: true,
+            error: null,
+            commits,
+          },
+        },
+      }));
+    } catch (error) {
+      set((state) => ({
+        memoryActivityByAgent: {
+          ...state.memoryActivityByAgent,
+          [agentId]: {
+            loading: false,
+            loaded: true,
+            error: selectIsCloudOnly(get()) ? cloudOnlyMessage("Memory") : errorMessage(error),
+            commits: state.memoryActivityByAgent[agentId]?.commits ?? [],
+          },
         },
       }));
     }
@@ -2024,6 +2125,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     await api.writeMemoryFile(agentId, path, content);
     if (path.trim() === "profile.png") void get().loadAgentAvatar(agentId, true);
     await get().loadMemory();
+    void get().loadMemoryActivity(true);
   },
 
   deleteMemoryFile: async (path) => {
@@ -2032,6 +2134,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     await api.deleteMemoryFile(agentId, path);
     if (path.trim() === "profile.png") void get().loadAgentAvatar(agentId, true);
     await get().loadMemory();
+    void get().loadMemoryActivity(true);
   },
 
   openSettings: (tab = "general") => {

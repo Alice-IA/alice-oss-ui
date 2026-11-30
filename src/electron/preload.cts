@@ -94,6 +94,8 @@ const METHODS = [
   "writeMemoryFile",
   "deleteMemoryFile",
   "listMemoryHistory",
+  "listMemoryActivity",
+  "readMemoryCommitDiff",
   "readMemoryFileAt",
   "listSkills",
   "deleteSkill",

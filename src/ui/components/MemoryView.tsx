@@ -4,10 +4,13 @@ import { relativeTime } from "../lib/format";
 import { directoryOf, fileName, isIndexFile, withHeader } from "../lib/memory";
 import MDContent from "../render/markdown";
 import { cloudOnlyMessage, selectIsCloudOnly, useAppStore } from "../store";
-import type { MemoryCommit, MemoryFile } from "../types";
+import type { MemoryCommit, MemoryFile, MemoryGraph as MemoryGraphData } from "../types";
+import { MemoryActivityPanel } from "./MemoryActivityPanel";
+import { MemoryGraph } from "./MemoryGraph";
 import { HistoryIcon, PlusIcon, RefreshIcon, Spinner } from "./icons";
 
 const api = window.bridge;
+const EMPTY_GRAPH: MemoryGraphData = { nodes: [], edges: [] };
 
 /** What the right-hand pane is doing with the selected file. */
 type Mode =
@@ -154,9 +157,16 @@ export function MemoryView() {
   const isCloudOnly = useAppStore(selectIsCloudOnly);
   const memory = useAppStore((state) => state.memory);
   const loadMemory = useAppStore((state) => state.loadMemory);
+  const loadMemoryActivity = useAppStore((state) => state.loadMemoryActivity);
   const saveMemoryFile = useAppStore((state) => state.saveMemoryFile);
   const deleteMemoryFile = useAppStore((state) => state.deleteMemoryFile);
 
+  const agentId = agent?.id;
+  const activity = useAppStore((state) =>
+    agentId ? state.memoryActivityByAgent[agentId] : undefined,
+  );
+
+  const [viewMode, setViewMode] = useState<"graph" | "files">("graph");
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>({ kind: "view" });
   const [busy, setBusy] = useState(false);
@@ -166,12 +176,20 @@ export function MemoryView() {
   const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
 
   const files = memory?.files ?? [];
+  const graph = memory?.graph ?? EMPTY_GRAPH;
   const file =
     files.find((item) => item.path === selectedPath) ??
     // Open on the index file when there is one, otherwise the first file.
     files.find((item) => item.path === "MEMORY.md") ??
     files[0];
-  const agentId = agent?.id;
+
+  // Load global activity once per agent when Memory opens; kept for the session.
+  useEffect(() => {
+    if (!agentId || isCloudOnly) return;
+    if (!activity?.loaded && !activity?.loading) {
+      void loadMemoryActivity();
+    }
+  }, [agentId, isCloudOnly, activity?.loaded, activity?.loading, loadMemoryActivity]);
 
   const hasUnsavedEdit =
     (mode.kind === "edit" && mode.original !== null && mode.draft !== mode.original) ||
@@ -281,15 +299,100 @@ export function MemoryView() {
   };
 
   const editing = mode.kind === "edit" || mode.kind === "new";
+  const refreshing = Boolean(memory?.loading || activity?.loading);
+
+  const refreshAll = () => {
+    void loadMemory();
+    void loadMemoryActivity(true);
+  };
+
+  const openFileFromGraph = (path: string) => {
+    leave(() => {
+      setSelectedPath(path);
+      setMode({ kind: "view" });
+      setViewMode("files");
+    });
+  };
 
   return (
     <main className="flex min-w-0 flex-1 flex-col bg-surface">
-      <header className="app-drag flex h-12 shrink-0 items-center justify-center border-b border-border px-6">
-        <span className="truncate text-sm font-medium text-ink-700">
+      <header className="app-drag flex h-12 shrink-0 items-center justify-between gap-4 border-b border-border px-5">
+        <span className="min-w-0 truncate text-sm font-medium text-ink-700">
           {agent ? `${agent.name}'s memory` : "Memory"}
         </span>
+
+        <div className="flex shrink-0 items-center gap-2">
+          <div
+            role="tablist"
+            aria-label="Memory view mode"
+            className="inline-flex items-center rounded-full border border-border bg-surface-secondary p-0.5"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === "graph"}
+              onClick={() => leave(() => setViewMode("graph"))}
+              className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                viewMode === "graph"
+                  ? "bg-surface text-ink-900 shadow-soft"
+                  : "text-muted hover:text-ink-800"
+              }`}
+            >
+              Graph
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === "files"}
+              onClick={() => setViewMode("files")}
+              className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                viewMode === "files"
+                  ? "bg-surface text-ink-900 shadow-soft"
+                  : "text-muted hover:text-ink-800"
+              }`}
+            >
+              Files
+            </button>
+          </div>
+
+          <button
+            type="button"
+            aria-label="Refresh memory"
+            title="Refresh"
+            onClick={refreshAll}
+            className="rounded-lg p-1.5 text-muted transition-colors hover:bg-ink-900/8 hover:text-ink-800"
+          >
+            {refreshing ? <Spinner className="h-4 w-4" /> : <RefreshIcon className="h-4 w-4" />}
+          </button>
+        </div>
       </header>
 
+      {viewMode === "graph" ? (
+        isCloudOnly ? (
+          <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
+            <h2 className="text-lg font-semibold text-ink-900">App server required</h2>
+            <p className="mt-2 max-w-md text-sm text-muted">{cloudOnlyMessage("Memory")}</p>
+          </div>
+        ) : memory?.error && files.length === 0 ? (
+          <div className="p-6 text-sm text-error" role="alert">
+            {memory.error}
+          </div>
+        ) : (
+          <div className="flex min-h-0 flex-1">
+            <MemoryGraph
+              graph={memory?.enabled === false ? EMPTY_GRAPH : graph}
+              onSelectNode={openFileFromGraph}
+            />
+            <MemoryActivityPanel
+              key={agentId ?? "none"}
+              agentId={agentId}
+              commits={activity?.commits ?? []}
+              loading={Boolean(activity?.loading)}
+              error={activity?.error ?? null}
+            />
+          </div>
+        )
+      ) : (
       <div className="flex min-h-0 flex-1">
         <div className="flex w-60 shrink-0 flex-col border-r border-border">
           <div className="flex items-center gap-1 px-2.5 py-2.5">
@@ -546,6 +649,7 @@ export function MemoryView() {
           )}
         </div>
       </div>
+      )}
 
       <Dialog.Root open={pendingLeave !== null} onOpenChange={(open) => !open && setPendingLeave(null)}>
         <Dialog.Portal>

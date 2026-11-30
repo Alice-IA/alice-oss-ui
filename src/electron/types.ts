@@ -205,13 +205,37 @@ export type MemoryFile = {
   /** The body, without the file's header. Use readMemoryFile for the whole file. */
   content: string;
   size: number;
-  kind: "markdown" | "image";
+  kind: string;
+  mimeType?: string | null;
+};
+
+export type MemoryGraphNode = {
+  path: string;
+  label: string;
+  region: string;
+  size: number;
+  isSystem: boolean;
+  linkCount: number;
+};
+
+export type MemoryGraphEdgeKind = "link" | "contains";
+
+export type MemoryGraphEdge = {
+  source: string;
+  target: string;
+  kind: MemoryGraphEdgeKind;
+};
+
+export type MemoryGraph = {
+  nodes: MemoryGraphNode[];
+  edges: MemoryGraphEdge[];
 };
 
 export type MemoryOverview = {
   /** False for agents that do not use file-based memory. */
   enabled: boolean;
   files: MemoryFile[];
+  graph: MemoryGraph;
 };
 
 export type MemoryCommit = {
@@ -219,6 +243,13 @@ export type MemoryCommit = {
   message: string;
   timestamp: number;
   author: string | null;
+};
+
+export type MemoryActivityCommit = {
+  sha: string;
+  message: string;
+  timestamp: string;
+  author_name: string | null;
 };
 
 export type InstalledSkill = {
@@ -649,7 +680,9 @@ export type AppRequests = {
     options?: { encoding?: "utf8" | "base64" },
   ): void;
   deleteMemoryFile(agentId: string, path: string): void;
-  listMemoryHistory(agentId: string, path: string): MemoryCommit[];
+  listMemoryHistory(agentId: string, path?: string, limit?: number): MemoryCommit[];
+  listMemoryActivity(agentId: string, forceRefresh?: boolean): MemoryActivityCommit[];
+  readMemoryCommitDiff(agentId: string, sha: string): string;
   readMemoryFileAt(agentId: string, path: string, sha: string): string;
   listSkills(agentId: string): InstalledSkill[];
   deleteSkill(agentId: string, skillPath: string): void;

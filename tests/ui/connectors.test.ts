@@ -36,6 +36,8 @@ function createBridge(
     writeMemoryFile: vi.fn(),
     deleteMemoryFile: vi.fn(),
     listMemoryHistory: vi.fn(),
+    listMemoryActivity: vi.fn(async () => []),
+    readMemoryCommitDiff: vi.fn(async () => ""),
     readMemoryFileAt: vi.fn(),
     listSkills: vi.fn(),
     deleteSkill: vi.fn(),

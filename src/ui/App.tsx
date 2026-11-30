@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { AgentSettingsView } from "./components/AgentSettingsView";
 import { ArchivedChatsView } from "./components/ArchivedChatsView";
 import { AuthBanner } from "./components/AuthBanner";
+import { BrainDebugView } from "./components/BrainDebugView";
 import { ChatView } from "./components/ChatView";
 import { ConnectorsView } from "./components/ConnectorsView";
 import { FilesView } from "./components/FilesView";
@@ -28,6 +29,7 @@ function Notice() {
   }, [notice, setNotice]);
 
   if (!notice) return null;
+
   return (
     <div
       role="alert"
@@ -47,6 +49,9 @@ function Notice() {
 }
 
 export default function App() {
+  const isBrainDebug =
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("debug") === "brain";
   const view = useAppStore((state) => state.view);
   // Keyed by agent so switching agents starts the memory view fresh.
   const agentId = useAppStore((state) => state.agentId);
@@ -61,6 +66,7 @@ export default function App() {
   const fullWindow = view === "settings" || view === "agentSettings";
 
   useEffect(() => {
+    if (isBrainDebug) return;
     const { handleEvent, bootstrap, setNotice } = useAppStore.getState();
     // Subscribe before the first fetch so no state change is missed.
     const unsubscribe = window.bridge.onEvent(handleEvent);
@@ -68,7 +74,7 @@ export default function App() {
       setNotice(error instanceof Error ? error.message : String(error));
     });
     return unsubscribe;
-  }, []);
+  }, [isBrainDebug]);
 
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return;
@@ -78,6 +84,10 @@ export default function App() {
     media.addEventListener("change", sync);
     return () => media.removeEventListener("change", sync);
   }, [theme, accentColor]);
+
+  if (isBrainDebug) {
+    return <BrainDebugView />;
+  }
 
   return (
     <div
