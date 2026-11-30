@@ -695,3 +695,118 @@ describe("app settings page", () => {
     expect(state().view).toBe("memory");
   });
 });
+
+describe("refreshChatTail", () => {
+  beforeEach(connect);
+
+  it("appends messages written by another client after older history without reordering", async () => {
+    const u1: ChatRow = { kind: "user", key: "user:uuid:1", text: "old prompt" };
+    const a1: ChatRow = assistant("assistant:uuid:1", "old answer");
+    const u2: ChatRow = { kind: "user", key: "user:uuid:2", text: "recent prompt" };
+    const a2: ChatRow = assistant("assistant:uuid:2", "recent answer");
+    const u3: ChatRow = { kind: "user", key: "user:uuid:3", text: "from cli" };
+    const a3: ChatRow = assistant("assistant:uuid:3", "cli reply");
+
+    bridge.loadHistory
+      .mockResolvedValueOnce({
+        rows: [u1, a1, u2, a2],
+        hasMore: false,
+        running: false,
+        activity: null,
+        approvals: [],
+      })
+      .mockResolvedValueOnce({
+        rows: [u2, a2, u3, a3],
+        hasMore: true,
+        running: false,
+        activity: null,
+        approvals: [],
+      });
+
+    await state().loadHistory("conv-1");
+    await state().refreshChatTail("conv-1");
+
+    expect(state().chats["conv-1"]?.rows.map((r) => r.key)).toEqual([
+      "user:uuid:1",
+      "assistant:uuid:1",
+      "user:uuid:2",
+      "assistant:uuid:2",
+      "user:uuid:3",
+      "assistant:uuid:3",
+    ]);
+  });
+
+  it("recovers on its own within two ticks when loaded is forced to false", async () => {
+    const recovered: ChatRow = assistant("assistant:uuid:rec", "recovered");
+    useAppStore.setState((prev) => ({
+      chats: {
+        ...prev.chats,
+        "conv-1": {
+          rows: [],
+          loaded: false,
+          loading: false,
+          hasMore: false,
+          limit: 100,
+          running: false,
+          activity: null,
+          error: null,
+          approvals: [],
+        },
+      },
+    }));
+
+    bridge.loadHistory.mockResolvedValue({
+      rows: [recovered],
+      hasMore: false,
+      running: false,
+      activity: null,
+      approvals: [],
+    });
+
+    await state().refreshChatTail("conv-1");
+    expect(state().chats["conv-1"]?.loaded).toBe(true);
+    expect(state().chats["conv-1"]?.rows).toEqual([recovered]);
+  });
+
+  it("warns once per distinct error without surfacing an error in UI state", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      bridge.loadHistory.mockResolvedValueOnce({
+        rows: [assistant("a1", "ok")],
+        hasMore: false,
+        running: false,
+        activity: null,
+        approvals: [],
+      });
+      await state().loadHistory("conv-1");
+
+      bridge.loadHistory.mockRejectedValueOnce(new Error("Network down"));
+      await state().refreshChatTail("conv-1");
+      bridge.loadHistory.mockRejectedValueOnce(new Error("Network down"));
+      await state().refreshChatTail("conv-1");
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+
+      bridge.loadHistory.mockRejectedValueOnce(new Error("502 Bad Gateway"));
+      await state().refreshChatTail("conv-1");
+      expect(warnSpy).toHaveBeenCalledTimes(2);
+
+      // Recovery clears the previous error so a recurrence warns once again.
+      bridge.loadHistory.mockResolvedValueOnce({
+        rows: [assistant("a1", "ok")],
+        hasMore: false,
+        running: false,
+        activity: null,
+        approvals: [],
+      });
+      await state().refreshChatTail("conv-1");
+
+      bridge.loadHistory.mockRejectedValueOnce(new Error("Network down"));
+      await state().refreshChatTail("conv-1");
+      expect(warnSpy).toHaveBeenCalledTimes(3);
+      expect(state().chats["conv-1"]?.error).toBeNull();
+      expect(state().notice).toBeNull();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+});

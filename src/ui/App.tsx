@@ -85,6 +85,29 @@ export default function App() {
     return () => media.removeEventListener("change", sync);
   }, [theme, accentColor]);
 
+  // The same conversation can be written from another client — the CLI, another
+  // machine, chat.letta.com. The app only streams turns it started itself, so
+  // nothing pushes those messages here. Poll the tail while the window is
+  // visible, and immediately on focus. refreshChatTail merges, so repeated
+  // polls cannot duplicate rows.
+  useEffect(() => {
+    const TAIL_POLL_MS = 4_000;
+    const refresh = () => {
+      const { activeId, view: currentView, refreshChatTail } = useAppStore.getState();
+      if (currentView !== "chat" || !activeId) return;
+      if (document.visibilityState !== "visible") return;
+      void refreshChatTail(activeId);
+    };
+    const timer = window.setInterval(refresh, TAIL_POLL_MS);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, []);
+
   if (isBrainDebug) {
     return <BrainDebugView />;
   }

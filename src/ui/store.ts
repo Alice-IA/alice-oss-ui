@@ -6,7 +6,7 @@ import {
   writeCachedAppearance,
 } from "./lib/appearance";
 import { classifyFilePath, imageMimeType, isUtf8DecodeError } from "./lib/files";
-import { mergeHistory, optimisticUserRow, rowIdentity, upsertRows } from "./lib/rows";
+import { mergeHistory, mergeTail, optimisticUserRow, rowIdentity, upsertRows } from "./lib/rows";
 import type {
   AgentMcpServerSummary,
   AgentSummary,
@@ -87,6 +87,10 @@ function labelForComputer(
 /** Key for the chat that has not been sent yet. */
 export const NEW_CHAT = "new";
 const HISTORY_PAGE = 100;
+/** Small tail pulled when checking for messages written by another client. */
+const TAIL_PAGE = 30;
+const historyGeneration = new Map<string, number>();
+const lastTailRefreshError = new Map<string, string>();
 
 export type ChatState = {
   rows: ChatRow[];
@@ -351,6 +355,7 @@ type AppState = {
   deleteAgent: () => Promise<void>;
   openChat: (conversationId: string | null) => void;
   loadHistory: (conversationId: string, limit?: number) => Promise<void>;
+  refreshChatTail: (conversationId: string) => Promise<void>;
   send: (text: string) => Promise<void>;
   stop: () => void;
   respondApproval: (requestId: string, decision: ApprovalDecision) => void;
@@ -999,6 +1004,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   loadHistory: async (conversationId, limit) => {
     const pageSize = limit ?? get().chats[conversationId]?.limit ?? HISTORY_PAGE;
+    historyGeneration.set(conversationId, (historyGeneration.get(conversationId) ?? 0) + 1);
     set((state) => patchChat(state, conversationId, () => ({ loading: true, limit: pageSize })));
     try {
       const history = await api.loadHistory(conversationId, pageSize);
@@ -1021,6 +1027,46 @@ export const useAppStore = create<AppState>((set, get) => ({
           error: errorMessage(error),
         })),
       );
+    }
+  },
+
+  /**
+   * Pull the tail of a conversation and merge it in, without disturbing the
+   * page size, the "load earlier" cursor or the loading flag. Used to pick up
+   * messages written by another client — the CLI, another machine — since the
+   * app only streams turns it started itself.
+   */
+  refreshChatTail: async (conversationId) => {
+    const chat = get().chats[conversationId];
+    if (chat?.loading) return;
+    // A chat that never finished its first load must go through the full path,
+    // otherwise the tail merge has nothing to merge into.
+    if (!chat?.loaded) {
+      await get().loadHistory(conversationId);
+      return;
+    }
+    const generation = historyGeneration.get(conversationId) ?? 0;
+    try {
+      const history = await api.loadHistory(conversationId, TAIL_PAGE);
+      lastTailRefreshError.delete(conversationId);
+      if ((historyGeneration.get(conversationId) ?? 0) !== generation) return;
+      set((state) =>
+        patchChat(state, conversationId, (current) => {
+          if (current.loading) return current;
+          return {
+            rows: mergeTail(current.rows, history.rows),
+            running: history.running,
+            activity: history.running ? (current.activity ?? history.activity) : null,
+            approvals: history.approvals,
+          };
+        }),
+      );
+    } catch (error) {
+      const message = errorMessage(error);
+      if (lastTailRefreshError.get(conversationId) !== message) {
+        lastTailRefreshError.set(conversationId, message);
+        console.warn(`[refreshChatTail] failed for ${conversationId}:`, message);
+      }
     }
   },
 

@@ -54,7 +54,7 @@ function Placeholder() {
     return (
       <Centered>
         <Spinner className="h-5 w-5 text-muted" />
-        <p className="mt-3 text-sm text-muted">Starting Letta</p>
+        <p className="mt-3 text-sm text-muted">Starting...</p>
       </Centered>
     );
   }
@@ -239,12 +239,6 @@ export function ChatView() {
                 showAvatar={isAgentBlockStart(visibleRows, index)}
               />
             ))}
-            {running && activity && (
-              <div className="flex items-center gap-2 text-sm text-muted" role="status">
-                <span className="h-2 w-2 animate-pulse rounded-full bg-accent" />
-                {activity}
-              </div>
-            )}
             {chat.error && (
               <div
                 role="alert"
@@ -271,6 +265,15 @@ export function ChatView() {
       )}
 
       <div className="relative z-10">
+        {running && activity && (
+          <div
+            className="mx-auto flex w-full max-w-3xl items-center gap-2 px-6 pb-2 text-sm text-muted"
+            role="status"
+          >
+            <span className="h-2 w-2 animate-pulse rounded-full bg-accent" />
+            {activity}
+          </div>
+        )}
         {approval && (
           <ApprovalPanel
             request={approval}

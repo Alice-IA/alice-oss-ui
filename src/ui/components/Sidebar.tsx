@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+﻿import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { modelLabel, relativeTime } from "../lib/format";
@@ -38,7 +38,9 @@ function AgentSwitcher() {
   const selectAgent = useAppStore((state) => state.selectAgent);
   const setNewAgentOpen = useAppStore((state) => state.setNewAgentOpen);
   const openAgentSettings = useAppStore((state) => state.openAgentSettings);
+  const connection = useAppStore((state) => state.connection);
   const current = agents.find((agent) => agent.id === agentId);
+  const status = connectionStatus(connection);
 
   return (
     <div className="flex items-center gap-1">
@@ -50,7 +52,12 @@ function AgentSwitcher() {
         title="Agent settings"
       >
         {current ? (
-          <AgentAvatar id={current.id} name={current.name} />
+          <span className="relative shrink-0" title={status.detail}>
+            <AgentAvatar id={current.id} name={current.name} />
+            <span
+              className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-[var(--color-sidebar)] ${status.dotClass}`}
+            />
+          </span>
         ) : (
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-surface-tertiary text-xs font-semibold text-muted">
             ?
@@ -113,7 +120,7 @@ function AgentSwitcher() {
   );
 }
 
-/** Stable empty — a fresh [] per snapshot re-renders forever (lesson #625). */
+/** Stable empty â€” a fresh [] per snapshot re-renders forever (lesson #625). */
 const NO_MONITORS: Array<{ id: string; name: string; status?: string }> = [];
 
 function ConversationItem({
@@ -158,7 +165,7 @@ function ConversationItem({
               title={monitorSchedules.map((s) => s.name).join(", ")}
               className="ml-1.5 inline-flex items-center rounded-full border border-accent/40 px-1.5 py-0.5 text-[10px] font-medium text-accent align-middle"
             >
-              ● {monitorSchedules.length}
+              â— {monitorSchedules.length}
             </span>
           )}
         </span>
@@ -209,26 +216,25 @@ function ConversationItem({
   );
 }
 
-function ConnectionBadge({ connection }: { connection: ConnectionState | null }) {
+/**
+ * Connection state folded into a dot on the agent avatar. The footer used to
+ * spell out the backend ("Letta Cloud", a ws:// URL); that line is reserved for
+ * the signed-in account, so the state moves here and the detail into the
+ * tooltip.
+ */
+function connectionStatus(connection: ConnectionState | null): {
+  dotClass: string;
+  detail: string;
+} {
   if (!connection || connection.status === "connecting") {
-    return (
-      <span className="flex min-w-0 items-center gap-2 text-xs text-muted">
-        <Spinner className="h-3 w-3 shrink-0" />
-        Connecting
-      </span>
-    );
+    return { dotClass: "bg-muted-light animate-pulse", detail: "Connectingâ€¦" };
   }
-  const ready = connection.status === "ready";
-  return (
-    <span
-      className="flex min-w-0 items-center gap-2 text-xs text-muted"
-      title={ready ? connection.detail : connection.error}
-    >
-      <span className={`h-2 w-2 shrink-0 rounded-full ${ready ? "bg-success" : "bg-error"}`} />
-      <span className="truncate">{ready ? connection.detail : "Not connected"}</span>
-    </span>
-  );
+  if (connection.status === "ready") {
+    return { dotClass: "bg-success", detail: connection.detail };
+  }
+  return { dotClass: "bg-error", detail: connection.error };
 }
+
 
 const dialogOverlay = "fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px]";
 const dialogContent =
@@ -333,7 +339,6 @@ export function Sidebar() {
   const conversationsLoading = useAppStore((state) => state.conversationsLoading);
   const conversationsRefreshing = useAppStore((state) => state.conversationsRefreshing);
   const agentId = useAppStore((state) => state.agentId);
-  const connection = useAppStore((state) => state.connection);
   const openChat = useAppStore((state) => state.openChat);
   const openMemory = useAppStore((state) => state.openMemory);
   const openSchedules = useAppStore((state) => state.openSchedules);
@@ -414,7 +419,7 @@ export function Sidebar() {
         >
           <PlusIcon className="h-4 w-4 shrink-0" />
           New chat
-          <kbd className="ml-auto font-sans text-xs text-muted-light">{isMac ? "⌘N" : "Ctrl+N"}</kbd>
+          <kbd className="ml-auto font-sans text-xs text-muted-light">{isMac ? "âŒ˜N" : "Ctrl+N"}</kbd>
         </button>
         <button
           type="button"
@@ -514,11 +519,13 @@ export function Sidebar() {
         )}
       </div>
 
-      <div className="mt-3 px-2.5">
+      {/* One scroll container for search, filters, the CHATS label and the list,
+          so the whole middle of the sidebar scrolls as a unit. */}
+      <div className="mt-3 min-h-0 flex-1 overflow-y-auto px-2.5 pb-2">
         <input
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search chats…"
+          placeholder="Search chatsâ€¦"
           className="h-[30px] w-full rounded-xl border border-border bg-surface-secondary px-3 py-1.5 text-xs leading-4 text-ink-900 placeholder:text-muted focus:border-border-hover focus:outline-none"
         />
         <div className="mt-2 flex items-center gap-1.5">
@@ -560,13 +567,10 @@ export function Sidebar() {
           <HistoryIcon className="h-3.5 w-3.5 shrink-0" />
           Archive several...
         </button>
-      </div>
+        <div className="mt-3 pl-2.5 text-[11px] font-medium uppercase tracking-wider text-muted">
+          CHATS
+        </div>
 
-      <div className="mt-3 px-5 pb-1 text-[11px] font-medium uppercase tracking-wider text-muted">
-        CHATS
-      </div>
-
-      <nav className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-2">
         {agentId && conversationsLoaded && visibleConversations.length === 0 && query.trim() && (
           <p className="px-2.5 py-3 text-xs text-muted">No chats match "{query.trim()}".</p>
         )}
@@ -574,10 +578,10 @@ export function Sidebar() {
           <p className="px-2.5 py-3 text-xs text-muted">No starred chats yet.</p>
         )}
         {agentId && conversationsLoading && (
-          <p className="px-2.5 py-3 text-xs text-muted">Loading chats…</p>
+          <p className="px-2.5 py-3 text-xs text-muted">Loading chatsâ€¦</p>
         )}
         {agentId && conversationsRefreshing && conversations.length > 0 && (
-          <p className="px-2.5 py-1.5 text-xs text-muted">Loading remaining chats…</p>
+          <p className="px-2.5 py-1.5 text-xs text-muted">Loading remaining chatsâ€¦</p>
         )}
         {agentId && !conversationsLoading && conversationsLoaded && conversations.length === 0 && !query.trim() && (
           <p className="px-2.5 py-3 text-xs text-muted">No chats yet.</p>
@@ -595,10 +599,9 @@ export function Sidebar() {
             />
           ))}
         </div>
-      </nav>
+      </div>
 
-      <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border px-3.5 py-2.5">
-        <ConnectionBadge connection={connection} />
+      <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border px-3.5 py-2.5">
         <button
           type="button"
           onClick={() => openSettings("general")}

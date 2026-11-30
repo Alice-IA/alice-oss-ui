@@ -86,7 +86,7 @@ export function UserAvatar({ className = "" }: { className?: string }) {
         alt="You"
         decoding="async"
         onError={() => setFailedUrl(userPictureUrl)}
-        className={`h-11 w-11 shrink-0 rounded-full object-cover ${className}`.trim()}
+        className={`h-8 w-8 shrink-0 rounded-full object-cover ${className}`.trim()}
       />
     );
   }
@@ -94,7 +94,7 @@ export function UserAvatar({ className = "" }: { className?: string }) {
   return (
     <span
       aria-label="You"
-      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent text-base font-semibold text-brand-content ${className}`.trim()}
+      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent text-xs font-semibold text-brand-content ${className}`.trim()}
     >
       {fallbackUserInitial(userName)}
     </span>

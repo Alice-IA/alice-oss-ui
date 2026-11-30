@@ -80,7 +80,7 @@ const AssistantMessage = ({ row, showAvatar }: { row: ChatTextRow; showAvatar: b
   <div className="flex min-w-0 items-start justify-start gap-3">
     <AgentAvatarSlot visible={showAvatar} />
     <div
-      className="min-w-0 max-w-[calc(85%-3.5rem)] rounded-2xl px-4 py-2.5 text-ink-900"
+        className="min-w-0 max-w-[calc(100%-3rem)] rounded-2xl px-4 py-2.5 text-ink-900"
       style={{
         backgroundColor: "color-mix(in srgb, var(--color-surface-tertiary) var(--bubble-mix), transparent)",
       }}

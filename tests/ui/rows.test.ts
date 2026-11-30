@@ -3,6 +3,7 @@ import {
   isAgentBlockStart,
   isResolvedAndPermittedToolCall,
   mergeHistory,
+  mergeTail,
   optimisticUserRow,
   rowIdentity,
   shouldShowContextGauge,
@@ -91,6 +92,90 @@ describe("mergeHistory", () => {
       otid: "o2",
       attachments,
     });
+  });
+});
+
+describe("mergeTail", () => {
+  it("keeps older rows before the tail window and appends newly arrived tail rows at the end", () => {
+    const current = [
+      text("user", "u1", "old 1"),
+      text("assistant", "a1", "old 2"),
+      text("user", "u2", "recent 1"),
+      text("assistant", "a2", "recent 2"),
+    ];
+    const tail = [
+      text("user", "u2", "recent 1"),
+      text("assistant", "a2", "recent 2"),
+      text("user", "u3", "from cli"),
+      text("assistant", "a3", "reply from cli"),
+    ];
+    expect(mergeTail(current, tail).map((row) => row.key)).toEqual([
+      "u1",
+      "a1",
+      "u2",
+      "a2",
+      "u3",
+      "a3",
+    ]);
+  });
+
+  it("preserves trailing live-only rows and reconciles optimistic user messages by otid", () => {
+    const optimistic = optimisticUserRow("typing", "o-live");
+    const current = [
+      text("user", "u1", "older"),
+      text("assistant", "a1", "mid"),
+      optimistic,
+    ];
+    const tail = [
+      text("assistant", "a1", "mid updated"),
+      text("assistant", "a2", "new external"),
+    ];
+    expect(mergeTail(current, tail)).toEqual([
+      text("user", "u1", "older"),
+      text("assistant", "a1", "mid updated"),
+      text("assistant", "a2", "new external"),
+      optimistic,
+    ]);
+
+    const confirmed = text("user", "user:uuid:srv", "typing", "o-live");
+    expect(mergeTail(mergeTail(current, tail), [tail[1]!, confirmed])).toEqual([
+      text("user", "u1", "older"),
+      text("assistant", "a1", "mid updated"),
+      text("assistant", "a2", "new external"),
+      confirmed,
+    ]);
+  });
+
+  it("keeps existing toolName and toolInput when a tail edge splits a tool call", () => {
+    const fullTool: ChatRow = {
+      kind: "tool_call",
+      key: "tool_call:id:t1",
+      toolCallId: "t1",
+      toolName: "Bash",
+      toolInput: { command: "ls" },
+      status: "ready",
+    };
+    const splitTailTool: ChatRow = {
+      kind: "tool_call",
+      key: "tool_call:id:t1",
+      toolCallId: "t1",
+      toolName: "?",
+      toolInput: {},
+      status: "complete",
+      result: { content: "ok", isError: false },
+    };
+    const merged = mergeTail([text("user", "u1", "old"), fullTool], [splitTailTool, text("assistant", "a1", "done")]);
+    expect(merged[1]).toEqual({
+      ...splitTailTool,
+      toolName: "Bash",
+      toolInput: { command: "ls" },
+    });
+  });
+
+  it("appends a disjoint tail after existing rows", () => {
+    const current = [text("user", "u1", "old")];
+    const tail = [text("user", "u50", "way newer"), text("assistant", "a50", "reply")];
+    expect(mergeTail(current, tail).map((row) => row.key)).toEqual(["u1", "u50", "a50"]);
   });
 });
 

@@ -32,6 +32,39 @@ export function mergeHistory(history: ChatRow[], current: ChatRow[]): ChatRow[] 
   return [...history, ...current.filter((row) => !seen.has(rowIdentity(row)))];
 }
 
+/**
+ * Merge a freshly fetched tail page into existing screen rows without pulling
+ * the tail ahead of older rows that sit outside the tail window.
+ */
+export function mergeTail(current: ChatRow[], tail: ChatRow[]): ChatRow[] {
+  if (tail.length === 0) return current;
+  if (current.length === 0) return tail;
+
+  const tailById = new Map(tail.map((row) => [rowIdentity(row), row]));
+  const firstOverlap = current.findIndex((row) => tailById.has(rowIdentity(row)));
+  if (firstOverlap === -1) return [...current, ...tail];
+
+  let lastOverlap = firstOverlap;
+  for (let i = current.length - 1; i > firstOverlap; i--) {
+    if (tailById.has(rowIdentity(current[i]))) {
+      lastOverlap = i;
+      break;
+    }
+  }
+
+  // If the tail's oldest edge split a tool call (tool_return in tail without its
+  // earlier request), keep the existing tool name and input from screen state.
+  const currentById = new Map(current.map((row) => [rowIdentity(row), row]));
+  const mergedTail = tail.map((row) => {
+    if (row.kind !== "tool_call" || row.toolName !== "?") return row;
+    const prev = currentById.get(rowIdentity(row));
+    if (!prev || prev.kind !== "tool_call" || prev.toolName === "?") return row;
+    return { ...row, toolName: prev.toolName, toolInput: prev.toolInput };
+  });
+
+  return [...current.slice(0, firstOverlap), ...mergedTail, ...current.slice(lastOverlap + 1)];
+}
+
 /** The row drawn for a message the moment the user sends it. */
 export function optimisticUserRow(
   text: string,
