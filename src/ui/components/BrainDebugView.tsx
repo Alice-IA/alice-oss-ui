@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { resolveEffectiveDark, systemPrefersDark } from "../lib/appearance";
 import {
   CAMERA_DISTANCE,
@@ -6,18 +6,26 @@ import {
   clamp,
   clampPitch,
   clampZoom,
-  getFoldedBrainMesh,
+  getBrainLatticeAssetUrl,
+  loadBrainLattice,
+  resetBrainLatticeCache,
+  type BrainLattice,
   type GraphCamera,
 } from "../lib/memory-graph";
 import { useAppStore } from "../store";
 
 type ViewPreset = "front" | "side" | "rear" | "top";
 
+type LatticeLoadState =
+  | { status: "loading" }
+  | { status: "ready"; lattice: BrainLattice }
+  | { status: "error"; message: string };
+
 const PRESETS: Record<ViewPreset, { label: string; rotX: number; rotY: number }> = {
   front: { label: "Front", rotX: 0.04, rotY: 0 },
   side: { label: "Side", rotX: 0.03, rotY: Math.PI / 2 },
   rear: { label: "Rear", rotX: 0.05, rotY: Math.PI },
-  // Clamp to ±80 deg as required by projection rules
+  // Clamped within ±80° as required by projection rules
   top: { label: "Top", rotX: (78 * Math.PI) / 180, rotY: 0 },
 };
 
@@ -44,7 +52,30 @@ function useIsDarkTheme(): boolean {
 
 export function BrainDebugView() {
   const isDark = useIsDarkTheme();
-  const mesh = useMemo(() => getFoldedBrainMesh(), []);
+
+  const [latticeState, setLatticeState] = useState<LatticeLoadState>({ status: "loading" });
+  const [reloadNonce, setReloadNonce] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    loadBrainLattice()
+      .then((lattice) => {
+        if (!cancelled) {
+          setLatticeState({ status: "ready", lattice });
+        }
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          const message = error instanceof Error ? error.message : String(error);
+          setLatticeState({ status: "error", message });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [reloadNonce]);
+
+  const lattice = latticeState.status === "ready" ? latticeState.lattice : null;
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -52,7 +83,7 @@ export function BrainDebugView() {
   const cameraRef = useRef<GraphCamera>({
     rotX: PRESETS.side.rotX,
     rotY: PRESETS.side.rotY,
-    zoom: 1.02,
+    zoom: 1,
   });
   const sizeRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
   const draggingRef = useRef(false);
@@ -69,26 +100,26 @@ export function BrainDebugView() {
     bucket: Uint8Array;
   } | null>(null);
 
-  const densityRef = useRef(1);
+  const strideRef = useRef<1 | 2>(1);
   const frameEmaRef = useRef(0);
-  const overBudgetStreakRef = useRef(0);
   const scheduleDrawRef = useRef<() => void>(() => undefined);
 
   const [dragging, setDragging] = useState(false);
   const [activePreset, setActivePreset] = useState<ViewPreset | null>("side");
-  const [telemetry, setTelemetry] = useState(() => ({
-    activePoints: mesh.points.length,
-    activeEdges: mesh.edges.length,
-    densityPct: 100,
+  const [telemetry, setTelemetry] = useState({
+    activePoints: 0,
+    activeEdges: 0,
+    stride: 1,
     frameMs: 0,
-  }));
+  });
 
   useEffect(() => {
+    if (!lattice) return;
     const canvas = canvasRef.current;
     const container = containerRef.current;
     if (!canvas || !container) return;
 
-    const pointCount = mesh.pointsX.length;
+    const { pointCount, edgeCount, positions, edges } = lattice;
     if (!scratchRef.current || scratchRef.current.projX.length !== pointCount) {
       scratchRef.current = {
         projX: new Float32Array(pointCount),
@@ -98,10 +129,9 @@ export function BrainDebugView() {
       };
     }
 
-    canvas.dataset.surfaceCount = String(mesh.surfaceCount);
-    canvas.dataset.interiorCount = String(mesh.interiorCount);
     canvas.dataset.totalPoints = String(pointCount);
-    canvas.dataset.totalEdges = String(mesh.edges.length);
+    canvas.dataset.totalEdges = String(edgeCount);
+    canvas.dataset.assetUrl = getBrainLatticeAssetUrl();
 
     let rafId: number | null = null;
     let lastTimestamp = 0;
@@ -126,6 +156,7 @@ export function BrainDebugView() {
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.globalCompositeOperation = "source-over";
+      ctx.globalAlpha = 1;
       ctx.fillStyle = isDark ? "#08090c" : "#f8fafc";
       ctx.fillRect(0, 0, width, height);
 
@@ -141,34 +172,23 @@ export function BrainDebugView() {
 
       const halfW = width * 0.5;
       const halfH = height * 0.5;
-      const fitScale = Math.min(width, height) * 0.46 * zoom;
+      const fitScale = Math.min(width, height) * 0.45 * zoom;
 
-      const {
-        pointsX,
-        pointsY,
-        pointsZ,
-        isInterior,
-        shortEdgeA,
-        shortEdgeB,
-        chordEdgeA,
-        chordEdgeB,
-        hubIndices,
-        lodRank,
-      } = mesh;
       const { projX, projY, projZ, bucket } = scratchRef.current!;
-      const density = densityRef.current;
+      const stride = draggingRef.current ? strideRef.current : 1;
 
-      // 1. Rotate & project all points once; bucket by rotated z into 0 (back), 1 (mid), 2 (front)
+      // 1. Project lattice points and bucket by rotated z into 0 (back), 1 (mid), 2 (front)
       let activePointCount = 0;
       for (let i = 0; i < pointCount; i += 1) {
-        if (density < 0.999 && lodRank[i]! > density) {
+        if (stride === 2 && (i & 1) === 1) {
           bucket[i] = 255;
           continue;
         }
         activePointCount += 1;
-        const px = pointsX[i]!;
-        const py = pointsY[i]!;
-        const pz = pointsZ[i]!;
+        const p3 = i * 3;
+        const px = positions[p3]!;
+        const py = positions[p3 + 1]!;
+        const pz = positions[p3 + 2]!;
 
         const x1 = px * cosY + pz * sinY;
         const z1 = -px * sinY + pz * cosY;
@@ -180,115 +200,56 @@ export function BrainDebugView() {
         projX[i] = halfW + x1 * scale;
         projY[i] = halfH - y2 * scale;
         projZ[i] = z2;
-
-        // 3 depth buckets across [-0.85, +0.85]
-        bucket[i] = z2 < -0.22 ? 0 : z2 < 0.24 ? 1 : 2;
+        bucket[i] = z2 < -0.25 ? 0 : z2 < 0.25 ? 1 : 2;
       }
 
       if (isDark) {
         ctx.globalCompositeOperation = "lighter";
       }
 
-      // 2. Batch short edges into 3 depth-cued Path2D strokes (very faint neutral grey-blue)
-      const shortPaths = [new Path2D(), new Path2D(), new Path2D()];
+      // 2. Edges Path2D batch (3 rotated-z depth buckets)
+      const edgePaths = [new Path2D(), new Path2D(), new Path2D()];
       let activeEdgeCount = 0;
-      for (let i = 0; i < shortEdgeA.length; i += 1) {
-        const a = shortEdgeA[i]!;
-        const b = shortEdgeB[i]!;
+      for (let i = 0; i < edgeCount; i += 1) {
+        const a = edges[i * 2]!;
+        const b = edges[i * 2 + 1]!;
         const ba = bucket[a]!;
         const bb = bucket[b]!;
         if (ba === 255 || bb === 255) continue;
         activeEdgeCount += 1;
         const bIdx = ba < bb ? ba : bb;
-        const path = shortPaths[bIdx]!;
+        const path = edgePaths[bIdx]!;
         path.moveTo(projX[a]!, projY[a]!);
         path.lineTo(projX[b]!, projY[b]!);
       }
 
-      const shortAlphas = isDark ? [0.05, 0.1, 0.18] : [0.08, 0.14, 0.22];
+      const edgeAlphas = isDark ? [0.05, 0.1, 0.17] : [0.07, 0.13, 0.2];
       ctx.strokeStyle = isDark ? "#9fb3c8" : "#475569";
-      ctx.lineWidth = 0.65;
+      ctx.lineWidth = 0.6;
       for (let b = 0; b < 3; b += 1) {
-        ctx.globalAlpha = shortAlphas[b]!;
-        ctx.stroke(shortPaths[b]!);
+        ctx.globalAlpha = edgeAlphas[b]!;
+        ctx.stroke(edgePaths[b]!);
       }
 
-      // 3. Batch chord edges into 3 depth-cued Path2D strokes (slightly brighter)
-      const chordPaths = [new Path2D(), new Path2D(), new Path2D()];
-      for (let i = 0; i < chordEdgeA.length; i += 1) {
-        const a = chordEdgeA[i]!;
-        const b = chordEdgeB[i]!;
-        const ba = bucket[a]!;
-        const bb = bucket[b]!;
-        if (ba === 255 || bb === 255) continue;
-        activeEdgeCount += 1;
-        const bIdx = ba < bb ? ba : bb;
-        const path = chordPaths[bIdx]!;
-        path.moveTo(projX[a]!, projY[a]!);
-        path.lineTo(projX[b]!, projY[b]!);
-      }
-
-      const chordAlphas = isDark ? [0.075, 0.14, 0.25] : [0.1, 0.18, 0.28];
-      ctx.strokeStyle = isDark ? "#cbd5e1" : "#334155";
-      ctx.lineWidth = 0.72;
-      for (let b = 0; b < 3; b += 1) {
-        ctx.globalAlpha = chordAlphas[b]!;
-        ctx.stroke(chordPaths[b]!);
-      }
-
-      // 4. Batch surface & interior lattice points into 3 depth-cued Path2D fills
+      // 3. Points Path2D batch (3 rotated-z depth buckets)
       const pointPaths = [new Path2D(), new Path2D(), new Path2D()];
-      const rSurf = clamp(0.95 * Math.sqrt(zoom), 0.75, 1.35);
-      const rInt = rSurf * 0.78;
+      const dotR = clamp(0.88 * Math.sqrt(zoom), 0.72, 1.15);
       for (let i = 0; i < pointCount; i += 1) {
         const b = bucket[i]!;
         if (b === 255) continue;
         const sx = projX[i]!;
         const sy = projY[i]!;
-        const r = isInterior[i] ? rInt : rSurf;
-        const p = pointPaths[b]!;
-        p.moveTo(sx + r, sy);
-        p.arc(sx, sy, r, 0, TWO_PI);
+        const path = pointPaths[b]!;
+        path.moveTo(sx + dotR, sy);
+        path.arc(sx, sy, dotR, 0, TWO_PI);
       }
 
-      const pointAlphas = isDark ? [0.16, 0.34, 0.56] : [0.18, 0.36, 0.54];
-      ctx.fillStyle = isDark ? "#dce6f2" : "#334155";
+      const pointAlphas = isDark ? [0.14, 0.28, 0.48] : [0.16, 0.3, 0.48];
+      ctx.fillStyle = isDark ? "#e2e8f0" : "#334155";
       for (let b = 0; b < 3; b += 1) {
         ctx.globalAlpha = pointAlphas[b]!;
         ctx.fill(pointPaths[b]!);
       }
-
-      // 5. ~60 deterministic hub vertices in warm-white with a tiny cross glint
-      const hubPath = new Path2D();
-      const glintPath = new Path2D();
-      for (let h = 0; h < hubIndices.length; h += 1) {
-        const idx = hubIndices[h]!;
-        const b = bucket[idx]!;
-        if (b === 255) continue;
-        const sx = projX[idx]!;
-        const sy = projY[idx]!;
-        const depthNorm = clamp((projZ[idx]! + 0.9) / 1.8, 0, 1);
-        const r = (1.6 + depthNorm * 0.6) * clamp(Math.sqrt(zoom), 0.85, 1.25);
-        hubPath.moveTo(sx + r, sy);
-        hubPath.arc(sx, sy, r, 0, TWO_PI);
-
-        if (b >= 1) {
-          const arm = r * 2.35;
-          glintPath.moveTo(sx - arm, sy);
-          glintPath.lineTo(sx + arm, sy);
-          glintPath.moveTo(sx, sy - arm);
-          glintPath.lineTo(sx, sy + arm);
-        }
-      }
-
-      ctx.strokeStyle = isDark ? "#fffbeb" : "#1e293b";
-      ctx.lineWidth = 0.7;
-      ctx.globalAlpha = isDark ? 0.36 : 0.25;
-      ctx.stroke(glintPath);
-
-      ctx.fillStyle = isDark ? "#fefce8" : "#0f172a";
-      ctx.globalAlpha = isDark ? 0.88 : 0.8;
-      ctx.fill(hubPath);
 
       ctx.globalCompositeOperation = "source-over";
       ctx.globalAlpha = 1;
@@ -297,28 +258,22 @@ export function BrainDebugView() {
       frameEmaRef.current =
         frameEmaRef.current === 0 ? elapsed : frameEmaRef.current * 0.75 + elapsed * 0.25;
 
-      // 1.5 Automatic performance floor: if frame time > 16 ms while dragging, reduce point count until it fits
-      if (draggingRef.current && elapsed > FRAME_BUDGET_MS) {
-        overBudgetStreakRef.current += 1;
-        if (overBudgetStreakRef.current >= 2 && densityRef.current > 0.35) {
-          densityRef.current = Math.max(0.35, +(densityRef.current - 0.15).toFixed(2));
-          overBudgetStreakRef.current = 0;
-        }
-      } else {
-        overBudgetStreakRef.current = 0;
+      // Drop to every 2nd point while dragging ONLY if frame exceeds 16 ms.
+      if (draggingRef.current && elapsed > FRAME_BUDGET_MS && strideRef.current === 1) {
+        strideRef.current = 2;
       }
 
       canvas.dataset.activePoints = String(activePointCount);
       canvas.dataset.activeEdges = String(activeEdgeCount);
-      canvas.dataset.activeDensity = String(densityRef.current);
+      canvas.dataset.stride = String(stride);
       canvas.dataset.frameMs = frameEmaRef.current.toFixed(2);
 
       telemetryTick += 1;
-      if (telemetryTick % 8 === 0 || draggingRef.current) {
+      if (telemetryTick === 1 || telemetryTick % 8 === 0 || draggingRef.current) {
         setTelemetry({
           activePoints: activePointCount,
           activeEdges: activeEdgeCount,
-          densityPct: Math.round(densityRef.current * 100),
+          stride,
           frameMs: Number(frameEmaRef.current.toFixed(2)),
         });
       }
@@ -391,7 +346,7 @@ export function BrainDebugView() {
       document.removeEventListener("visibilitychange", onVisibilityChange);
       canvas.removeEventListener("wheel", onWheel);
     };
-  }, [isDark, mesh]);
+  }, [isDark, lattice]);
 
   const applyPreset = (preset: ViewPreset) => {
     const p = PRESETS[preset];
@@ -436,18 +391,28 @@ export function BrainDebugView() {
     }
     pointerDownRef.current = null;
     draggingRef.current = false;
+    strideRef.current = 1;
     setDragging(false);
     scheduleDrawRef.current();
+  };
+
+  const handleRetry = () => {
+    resetBrainLatticeCache();
+    setLatticeState({ status: "loading" });
+    setReloadNonce((n) => n + 1);
   };
 
   return (
     <main className="flex h-screen w-screen flex-col bg-surface text-ink-900 select-none">
       <header className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-border px-5">
         <div className="flex items-center gap-3 text-xs">
-          <span className="font-semibold text-ink-900">Brain Mesh Debug (?debug=brain)</span>
+          <span className="font-semibold text-ink-900">Brain Atlas Lattice (?debug=brain)</span>
           <span data-testid="brain-debug-stats" className="font-mono text-[11px] text-muted">
-            {telemetry.activePoints} pts ({mesh.surfaceCount} surf + {mesh.interiorCount} int,{" "}
-            {telemetry.densityPct}%) · {telemetry.activeEdges} edges · {telemetry.frameMs.toFixed(2)} ms
+            {lattice
+              ? `${telemetry.activePoints} pts · ${telemetry.activeEdges} edges · stride ${telemetry.stride} · ${telemetry.frameMs.toFixed(2)} ms`
+              : latticeState.status === "error"
+                ? "load error"
+                : "loading…"}
           </span>
         </div>
 
@@ -471,18 +436,42 @@ export function BrainDebugView() {
       </header>
 
       <div ref={containerRef} className="relative min-h-0 flex-1 overflow-hidden">
-        <canvas
-          ref={canvasRef}
-          data-testid="brain-debug-canvas"
-          aria-label="Brain lattice debug view"
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={finishPointer}
-          onPointerCancel={finishPointer}
-          className={`block h-full w-full touch-none select-none ${
-            dragging ? "cursor-grabbing" : "cursor-grab"
-          }`}
-        />
+        {latticeState.status === "error" ? (
+          <div
+            role="alert"
+            data-testid="brain-debug-error"
+            className="flex h-full w-full flex-col items-center justify-center gap-3 p-6 text-center"
+          >
+            <p className="text-sm font-semibold text-error">
+              Failed to load anatomical brain lattice
+            </p>
+            <p className="max-w-md font-mono text-xs text-muted">{latticeState.message}</p>
+            <button
+              type="button"
+              onClick={handleRetry}
+              className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-ink-800 transition-colors hover:bg-surface-tertiary"
+            >
+              Retry
+            </button>
+          </div>
+        ) : latticeState.status === "loading" ? (
+          <div className="flex h-full w-full items-center justify-center text-xs text-muted">
+            Loading HuBMAP brain lattice…
+          </div>
+        ) : (
+          <canvas
+            ref={canvasRef}
+            data-testid="brain-debug-canvas"
+            aria-label="Brain lattice debug view"
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={finishPointer}
+            onPointerCancel={finishPointer}
+            className={`block h-full w-full touch-none select-none ${
+              dragging ? "cursor-grabbing" : "cursor-grab"
+            }`}
+          />
+        )}
       </div>
     </main>
   );

@@ -1,139 +1,228 @@
-import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import {
+  BRAIN_LATTICE_HEADER_BYTES,
   DEFAULT_CAMERA,
   MAX_PITCH_RAD,
   MAX_ZOOM,
+  MIN_NODE_SEPARATION,
   MIN_ZOOM,
-  analyzeCorticalSurfaceDensity,
-  analyzeSideSilhouette,
-  brainSdf,
+  REGION_BOXES,
+  REGION_ORDER,
+  SURFACE_CLEARANCE,
+  analyzeRegionShellDistribution,
   clampPitch,
   clampZoom,
-  foldedBrainSdf,
-  generateBrainMesh,
-  generateFoldedBrainMesh,
-  getBrainMesh,
-  getFoldedBrainMesh,
+  distanceToNearestLatticePoint,
+  isInsideAtlasVolume,
   layoutMemoryNodes,
+  loadBrainLattice,
   nodeRadiusFromSize,
-  positionForNode,
+  parseBrainLattice,
   projectPoint,
   regionToDisplay,
+  resetBrainLatticeCache,
   summarizeRegions,
+  type BrainLattice,
+  type DisplayRegion,
 } from "../../src/ui/lib/memory-graph";
 import type { MemoryGraphNode } from "../../src/ui/types";
 
-describe("Stage 1 folded brain mesh (silhouette, folds, sampling, determinism)", () => {
-  it("keeps surface points within epsilon of f'=0, interior depth in [-0.25, -0.05], and counts within budget", () => {
-    const mesh = getFoldedBrainMesh();
-    expect(mesh.surfaceCount).toBeGreaterThanOrEqual(5000);
-    expect(mesh.surfaceCount).toBeLessThanOrEqual(7000);
-    expect(mesh.interiorCount).toBeGreaterThanOrEqual(800);
-    expect(mesh.interiorCount).toBeLessThanOrEqual(1500);
-    expect(mesh.edges.length).toBeGreaterThan(8000);
-    expect(mesh.edges.length).toBeLessThanOrEqual(20000);
+const ASSET_PATH = resolve(process.cwd(), "src/ui/assets/brain-lattice.bin");
 
-    let maxSurfaceAbs = 0;
-    for (let i = 0; i < mesh.surfaceCount; i += 1) {
-      const p = mesh.points[i]!;
-      const d = Math.abs(foldedBrainSdf(p.x, p.y, p.z));
-      if (d > maxSurfaceAbs) maxSurfaceAbs = d;
+function loadAtlasBuffer(): ArrayBuffer {
+  const bytes = readFileSync(ASSET_PATH);
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+}
+
+let cachedAtlas: BrainLattice | null = null;
+function getAtlas(): BrainLattice {
+  if (!cachedAtlas) {
+    cachedAtlas = parseBrainLattice(loadAtlasBuffer());
+  }
+  return cachedAtlas;
+}
+
+describe("HuBMAP brain lattice binary parser", () => {
+  it("parses brain-lattice.bin with verified magic, version, counts, byte length, and bounds", () => {
+    const buffer = loadAtlasBuffer();
+    expect(buffer.byteLength).toBe(187_996);
+
+    const lattice = parseBrainLattice(buffer);
+    expect(lattice.pointCount).toBe(7057);
+    expect(lattice.edgeCount).toBe(12_912);
+    expect(lattice.positions.length).toBe(7057 * 3);
+    expect(lattice.edges.length).toBe(12_912 * 2);
+    expect(
+      BRAIN_LATTICE_HEADER_BYTES + lattice.pointCount * 12 + lattice.edgeCount * 8,
+    ).toBe(buffer.byteLength);
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+
+    for (let i = 0; i < lattice.pointCount; i += 1) {
+      const x = lattice.positions[i * 3]!;
+      const y = lattice.positions[i * 3 + 1]!;
+      const z = lattice.positions[i * 3 + 2]!;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
     }
-    expect(maxSurfaceAbs).toBeLessThan(0.015);
 
-    for (let i = mesh.surfaceCount; i < mesh.points.length; i += 1) {
-      const p = mesh.points[i]!;
-      const d = foldedBrainSdf(p.x, p.y, p.z);
-      expect(d).toBeLessThanOrEqual(-0.05);
-      expect(d).toBeGreaterThanOrEqual(-0.25);
+    expect(minX).toBeCloseTo(-0.82, 1);
+    expect(maxX).toBeCloseTo(0.82, 1);
+    expect(minY).toBeCloseTo(-0.87, 1);
+    expect(maxY).toBeCloseTo(0.87, 1);
+    expect(minZ).toBeCloseTo(-1.0, 1);
+    expect(maxZ).toBeCloseTo(1.0, 1);
+
+    for (let i = 0; i < lattice.edges.length; i += 1) {
+      expect(lattice.edges[i]!).toBeLessThan(lattice.pointCount);
     }
   });
 
-  it("reproduces the exact same point set and edges across two runs", () => {
-    const a = generateFoldedBrainMesh(56, 0.055);
-    const b = generateFoldedBrainMesh(56, 0.055);
-    expect(b.points).toEqual(a.points);
-    expect(b.edges).toEqual(a.edges);
-    expect(getFoldedBrainMesh()).toBe(getFoldedBrainMesh());
+  it("rejects wrong magic and unsupported version loudly", () => {
+    const valid = loadAtlasBuffer();
+
+    const badMagic = valid.slice(0);
+    new Uint8Array(badMagic, 0, 4).set([0x58, 0x58, 0x58, 0x58]); // "XXXX"
+    expect(() => parseBrainLattice(badMagic)).toThrow(/magic/i);
+
+    const badVersion = valid.slice(0);
+    new DataView(badVersion).setUint32(4, 2, true);
+    expect(() => parseBrainLattice(badVersion)).toThrow(/version/i);
   });
 
-  it("passes side-view silhouette proportions and anatomical fold metrics", () => {
-    const silhouette = analyzeSideSilhouette(220);
-    expect(silhouette.aspectRatio).toBeGreaterThanOrEqual(1.4);
-    expect(silhouette.aspectRatio).toBeLessThanOrEqual(1.8);
-    expect(silhouette.cerebellumCentroidY).toBeLessThan(silhouette.cerebrumCentroidY);
-    expect(silhouette.cerebellumCentroidZ).toBeLessThan(silhouette.cerebrumCentroidZ);
-    expect(silhouette.stemBottomY).toBeLessThan(silhouette.cerebellumBottomY);
-    expect(silhouette.curvatureInflections).toBeGreaterThanOrEqual(12);
+  it("rejects truncated buffers, zero counts, non-finite coordinates, and out-of-range edges", () => {
+    const valid = loadAtlasBuffer();
 
-    const density = analyzeCorticalSurfaceDensity(getFoldedBrainMesh());
-    expect(density.stdDevCellCount).toBeGreaterThan(density.flatStdDevCellCount * 1.5);
+    const truncated = valid.slice(0, valid.byteLength - 8);
+    expect(() => parseBrainLattice(truncated)).toThrow(/byte length/i);
+
+    const tooSmall = new ArrayBuffer(8);
+    expect(() => parseBrainLattice(tooSmall)).toThrow(/too small/i);
+
+    const zeroPoints = new ArrayBuffer(BRAIN_LATTICE_HEADER_BYTES);
+    new Uint8Array(zeroPoints, 0, 4).set([0x41, 0x42, 0x52, 0x4e]); // "ABRN"
+    const zv = new DataView(zeroPoints);
+    zv.setUint32(4, 1, true);
+    zv.setUint32(8, 0, true);
+    zv.setUint32(12, 1, true);
+    expect(() => parseBrainLattice(zeroPoints)).toThrow(/must both be positive/i);
+
+    const nanCoord = valid.slice(0);
+    new DataView(nanCoord).setFloat32(BRAIN_LATTICE_HEADER_BYTES, Number.NaN, true);
+    expect(() => parseBrainLattice(nanCoord)).toThrow(/non-finite/i);
+
+    const badEdge = valid.slice(0);
+    const edgeOffset = BRAIN_LATTICE_HEADER_BYTES + 7057 * 12;
+    new DataView(badEdge).setUint32(edgeOffset, 99_999, true);
+    expect(() => parseBrainLattice(badEdge)).toThrow(/out of bounds/i);
+  });
+
+  it("verifies every tuned region box contains dense real atlas lattice points", () => {
+    const atlas = getAtlas();
+    const counts: Record<DisplayRegion, number> = {
+      core: 0,
+      reference: 0,
+      skills: 0,
+      assets: 0,
+    };
+
+    for (let i = 0; i < atlas.pointCount; i += 1) {
+      const x = atlas.positions[i * 3]!;
+      const y = atlas.positions[i * 3 + 1]!;
+      const z = atlas.positions[i * 3 + 2]!;
+      for (const region of REGION_ORDER) {
+        const box = REGION_BOXES[region];
+        if (
+          x >= box.minX &&
+          x <= box.maxX &&
+          Math.abs(x) >= box.minAbsX &&
+          y >= box.minY &&
+          y <= box.maxY &&
+          z >= box.minZ &&
+          z <= box.maxZ
+        ) {
+          counts[region] += 1;
+        }
+      }
+    }
+
+    expect(counts.core).toBeGreaterThan(100);
+    expect(counts.reference).toBeGreaterThan(2000);
+    expect(counts.skills).toBeGreaterThan(400);
+    expect(counts.assets).toBeGreaterThan(500);
+  });
+
+  it("caches loadBrainLattice() in a single module-level promise across repeated calls", async () => {
+    resetBrainLatticeCache();
+    const buffer = loadAtlasBuffer();
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      arrayBuffer: async () => buffer,
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const p1 = loadBrainLattice();
+      const p2 = loadBrainLattice();
+      expect(p2).toBe(p1);
+      const [first, second] = await Promise.all([p1, p2]);
+      expect(second).toBe(first);
+      expect(first.pointCount).toBe(7057);
+      expect(first.edgeCount).toBe(12_912);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+      resetBrainLatticeCache();
+    }
   });
 });
 
-describe("SDF brain mesh", () => {
-  it("produces 1800-3500 points strictly near the zero level set surface", () => {
-    const mesh = getBrainMesh();
-    expect(mesh.points.length).toBeGreaterThanOrEqual(1800);
-    expect(mesh.points.length).toBeLessThanOrEqual(3500);
-    expect(mesh.edges.length).toBeGreaterThan(1800);
-    expect(mesh.pointsX.length).toBe(mesh.points.length);
-    expect(mesh.edgeA.length).toBe(mesh.edges.length);
-
-    let maxAbsSdf = 0;
-    let hasStemPoints = false;
-    let hasCerebellumPoints = false;
-    for (const p of mesh.points) {
-      const dist = Math.abs(brainSdf(p.x, p.y, p.z));
-      if (dist > maxAbsSdf) maxAbsSdf = dist;
-      if (p.y < -0.75) hasStemPoints = true;
-      if (p.y < -0.4 && p.z < -0.6) hasCerebellumPoints = true;
-    }
-    expect(maxAbsSdf).toBeLessThan(0.015);
-    expect(hasStemPoints).toBe(true);
-    expect(hasCerebellumPoints).toBe(true);
-
-    // Top midline fissure should indent inward relative to hemisphere crown peaks.
-    expect(brainSdf(0, 0.5, 0)).toBeGreaterThan(brainSdf(0.32, 0.5, 0));
-  });
-
-  it("deterministically reproduces the exact same point set and edges across two calls", () => {
-    const first = generateBrainMesh(44, 0.085);
-    const second = generateBrainMesh(44, 0.085);
-    expect(second.points).toEqual(first.points);
-    expect(second.edges).toEqual(first.edges);
-    expect(getBrainMesh()).toBe(getBrainMesh());
-  });
-});
-
-describe("memory-graph four-region deterministic layout", () => {
-  it("returns identical 3D positions for the same path across two calls", () => {
-    const paths: Array<[string, string]> = [
+describe("memory-graph volumetric node placement", () => {
+  it("produces deterministic, order-invariant positions inside the enclosed volume and off the surface", () => {
+    const atlas = getAtlas();
+    const entries: Array<[string, DisplayRegion]> = [
       ["MEMORY.md", "core"],
       ["persona.md", "core"],
+      ["conduct.md", "core"],
+      ["human.md", "core"],
       ["reference/architecture.md", "reference"],
       ["reference/decisions.md", "reference"],
+      ["reference/api.md", "reference"],
+      ["reference/notes.md", "reference"],
       ["skills/pdf/SKILL.md", "skills"],
+      ["skills/writer/SKILL.md", "skills"],
+      ["skills/browser/SKILL.md", "skills"],
       ["profile.png", "assets"],
+      ["reference/assets/diagram.png", "assets"],
     ];
 
-    for (const [path, region] of paths) {
-      const a = positionForNode(path, region);
-      const b = positionForNode(path, region);
-      expect(a).toEqual(b);
-    }
-
-    const nodes: MemoryGraphNode[] = paths.map(([path, region]) => ({
+    const nodes: MemoryGraphNode[] = entries.map(([path, region]) => ({
       path,
       label: path,
       region,
-      size: 512,
+      size: 1024,
       isSystem: region === "core",
       linkCount: 1,
     }));
 
-    const first = layoutMemoryNodes(nodes);
-    const reversed = layoutMemoryNodes([...nodes].reverse());
+    const first = layoutMemoryNodes(nodes, atlas);
+    const second = layoutMemoryNodes(nodes, atlas);
+    expect(second).toEqual(first);
+
+    // Reversing input order must yield identical coordinates for every path.
+    const reversed = layoutMemoryNodes([...nodes].reverse(), atlas);
     for (const node of first) {
       const match = reversed.find((n) => n.path === node.path);
       expect(match).toBeDefined();
@@ -143,30 +232,66 @@ describe("memory-graph four-region deterministic layout", () => {
         z: node.z,
       });
     }
+
+    // Every node sits inside its tuned region box, inside the enclosed atlas volume, and off the surface.
+    for (const node of first) {
+      const box = REGION_BOXES[node.displayRegion];
+      expect(node.x).toBeGreaterThanOrEqual(box.minX);
+      expect(node.x).toBeLessThanOrEqual(box.maxX);
+      expect(Math.abs(node.x)).toBeGreaterThanOrEqual(box.minAbsX);
+      expect(node.y).toBeGreaterThanOrEqual(box.minY);
+      expect(node.y).toBeLessThanOrEqual(box.maxY);
+      expect(node.z).toBeGreaterThanOrEqual(box.minZ);
+      expect(node.z).toBeLessThanOrEqual(box.maxZ);
+
+      expect(isInsideAtlasVolume(node.x, node.y, node.z, atlas)).toBe(true);
+      expect(distanceToNearestLatticePoint(node.x, node.y, node.z, atlas)).toBeGreaterThanOrEqual(
+        SURFACE_CLEARANCE,
+      );
+    }
+
+    // No two nodes overlap by less than 0.06.
+    for (let i = 0; i < first.length; i += 1) {
+      for (let j = i + 1; j < first.length; j += 1) {
+        const a = first[i]!;
+        const b = first[j]!;
+        const dist = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+        expect(dist).toBeGreaterThanOrEqual(MIN_NODE_SEPARATION - 1e-9);
+      }
+    }
   });
 
-  it("places every region node strictly inside the brain envelope in its anatomical zone", () => {
-    const corePos = positionForNode("persona.md", "core");
-    expect(brainSdf(corePos.x, corePos.y, corePos.z)).toBeLessThan(0);
-    expect(Math.hypot(corePos.x, corePos.y + 0.02, corePos.z - 0.04)).toBeLessThanOrEqual(0.2);
+  it("fills each region's 3 concentric shells proportionally to enclosed volume", () => {
+    const atlas = getAtlas();
 
-    const skillPos = positionForNode("skills/writer/SKILL.md", "skills");
-    expect(brainSdf(skillPos.x, skillPos.y, skillPos.z)).toBeLessThan(0);
-    // Cerebellum sits low (negative Y) and rear (negative Z).
-    expect(skillPos.y).toBeLessThan(-0.25);
-    expect(skillPos.z).toBeLessThan(-0.35);
+    for (const region of REGION_ORDER) {
+      const count = region === "core" ? 45 : 160;
+      const synthetic: MemoryGraphNode[] = Array.from({ length: count }, (_, idx) => ({
+        path: `${region}/synthetic-node-${String(idx).padStart(3, "0")}.md`,
+        label: `node-${idx}`,
+        region,
+        size: 512,
+        isSystem: region === "core",
+        linkCount: 0,
+      }));
 
-    const assetPos = positionForNode("profile.png", "assets");
-    expect(brainSdf(assetPos.x, assetPos.y, assetPos.z)).toBeLessThan(0);
-    // Occipital rear behind hemispheres.
-    expect(assetPos.z).toBeLessThan(-0.35);
+      const positioned = layoutMemoryNodes(synthetic, atlas);
+      const dist = analyzeRegionShellDistribution(positioned, region, atlas);
 
-    const refPos = positionForNode("reference/overview.md", "reference");
-    expect(brainSdf(refPos.x, refPos.y, refPos.z)).toBeLessThan(0);
-    // Outside the central core volume.
-    expect(Math.hypot(refPos.x, refPos.y + 0.02, refPos.z - 0.04)).toBeGreaterThan(0.22);
+      expect(dist.totalNodes).toBe(count);
+      // True 3D volumetric fill grows monotonically across inner -> middle -> outer shells.
+      expect(dist.nodeCounts[0]).toBeLessThan(dist.nodeCounts[1]);
+      expect(dist.nodeCounts[1]).toBeLessThan(dist.nodeCounts[2]);
+
+      // Node fraction in every shell tracks enclosed shell volume fraction closely.
+      for (let s = 0; s < 3; s += 1) {
+        expect(Math.abs(dist.nodeFractions[s]! - dist.volumeFractions[s]!)).toBeLessThan(0.08);
+      }
+    }
   });
+});
 
+describe("memory-graph summaries, clamps, and projection", () => {
   it("summarizes all four regions including empty state counts", () => {
     expect(regionToDisplay("core")).toBe("core");
     expect(regionToDisplay("skills")).toBe("skills");
