@@ -809,4 +809,75 @@ describe("refreshChatTail", () => {
       warnSpy.mockRestore();
     }
   });
+
+  it("refreshes the active agent contextWindow during tail polling without resetting activeId", async () => {
+    bridge.loadHistory.mockResolvedValue({
+      rows: [assistant("a1", "ok")],
+      hasMore: false,
+      running: false,
+      activity: null,
+      approvals: [],
+    });
+    bridge.getAgent.mockResolvedValue({
+      ...agents[1]!,
+      contextWindow: 1_000_000,
+      system: "",
+    });
+    state().openChat("conv-1");
+    await flush();
+
+    await state().refreshChatTail("conv-1");
+    await flush();
+
+    expect(state().activeId).toBe("conv-1");
+    expect(state().agents.find((a) => a.id === "agent-2")?.contextWindow).toBe(1_000_000);
+  });
+
+  it("widens the tail fetch when another client wrote a long turn past the 30-message tail window", async () => {
+    const a1: ChatRow = assistant("assistant:uuid:1", "Mi recomendación concreta");
+    const uMissing: ChatRow = {
+      kind: "user",
+      key: "user:otid:o-antes",
+      otid: "o-antes",
+      text: "Antes de empezar a hacer algo, quiero bien desglosado la entrega A",
+    };
+    const a2: ChatRow = assistant("assistant:uuid:2", "Listo lo de los documentos");
+
+    bridge.loadHistory
+      // Initial load: ends at a1
+      .mockResolvedValueOnce({
+        rows: [a1],
+        hasMore: false,
+        running: false,
+        activity: null,
+        approvals: [],
+      })
+      // 30-message tail: disjoint because >30 tool messages sit between a1 and a2
+      .mockResolvedValueOnce({
+        rows: [a2],
+        hasMore: true,
+        running: false,
+        activity: null,
+        approvals: [],
+      })
+      // Widened fetch (100): bridges back to a1 and includes uMissing
+      .mockResolvedValueOnce({
+        rows: [a1, uMissing, a2],
+        hasMore: true,
+        running: false,
+        activity: null,
+        approvals: [],
+      });
+
+    await state().loadHistory("conv-1");
+    await state().refreshChatTail("conv-1");
+
+    expect(bridge.loadHistory).toHaveBeenNthCalledWith(2, "conv-1", 30);
+    expect(bridge.loadHistory).toHaveBeenNthCalledWith(3, "conv-1", 100);
+    expect(state().chats["conv-1"]?.rows.map((r) => r.key)).toEqual([
+      "assistant:uuid:1",
+      "user:otid:o-antes",
+      "assistant:uuid:2",
+    ]);
+  });
 });

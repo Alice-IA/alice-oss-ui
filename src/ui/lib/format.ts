@@ -25,6 +25,67 @@ export function relativeTime(timestamp: number, now = Date.now()): string {
   return new Date(timestamp).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
+/**
+ * Format an ISO message timestamp for display under a transcript bubble using
+ * the resolved locale (`Intl.DateTimeFormat` + `Intl.RelativeTimeFormat`):
+ * - same calendar day  -> time only (e.g. "14:32")
+ * - previous day       -> localized yesterday + time (e.g. "Ayer 14:32" / "Yesterday 14:32")
+ * - older              -> day + short month + time (e.g. "2 dic, 14:32")
+ */
+export function formatMessageTime(
+  iso: string | undefined,
+  options?: { now?: Date | number; locale?: string },
+): string {
+  if (!iso) return "";
+  const target = new Date(iso);
+  if (Number.isNaN(target.getTime())) return "";
+  const now = options?.now instanceof Date ? options.now : new Date(options?.now ?? Date.now());
+  const locale = options?.locale;
+
+  const startOfTarget = new Date(target.getFullYear(), target.getMonth(), target.getDate()).getTime();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const dayDiff = Math.round((startOfToday - startOfTarget) / 86_400_000);
+
+  if (dayDiff === 0) {
+    return new Intl.DateTimeFormat(locale, {
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(target);
+  }
+  if (dayDiff === 1) {
+    const time = new Intl.DateTimeFormat(locale, {
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(target);
+    const rawYesterday = new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(-1, "day");
+    const yesterday = rawYesterday.charAt(0).toLocaleUpperCase(locale) + rawYesterday.slice(1);
+    return `${yesterday} ${time}`;
+  }
+  return new Intl.DateTimeFormat(locale, {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(target);
+}
+
+/** Full date + time string for the `<time title>` tooltip (e.g. "30 nov 2026, 09:47"). */
+export function formatMessageFullDate(
+  iso: string | undefined,
+  options?: { locale?: string },
+): string {
+  if (!iso) return "";
+  const target = new Date(iso);
+  if (Number.isNaN(target.getTime())) return "";
+  return new Intl.DateTimeFormat(options?.locale, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(target);
+}
+
 export function modelLabel(handle: string | null, models: ModelOption[]): string {
   if (!handle) return "Default model";
   const match = models.find((model) => model.handle === handle || model.id === handle);

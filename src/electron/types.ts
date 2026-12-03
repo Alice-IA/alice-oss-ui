@@ -346,6 +346,8 @@ export type ChatTextRow = {
   text: string;
   /** Correlates an optimistic user row with the message Letta persists. */
   otid?: string;
+  /** ISO 8601 timestamp from persisted history or first-seen client clock for live rows. */
+  date?: string;
   attachments?: ChatAttachment[];
   /** Count of stripped attachment markers when image bytes are unavailable. */
   missingAttachmentCount?: number;

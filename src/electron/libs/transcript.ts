@@ -19,9 +19,17 @@ const HEARTBEAT_OK_TOKEN = "HEARTBEAT_OK";
 
 /**
  * Letta injects environment context into user messages as `<system-reminder>`
- * blocks. They are part of the prompt, not something the user typed.
+ * blocks, and background harness completions as `<task-notification>` blocks
+ * (often followed by a `Full transcript available at: ...` line). They are
+ * prompt/harness plumbing, not something the user typed.
+ *
+ * `<skill_content>` blocks are the harness loading a skill body into the turn.
+ * They are instructions for the agent, never a message the user wrote.
  */
 const SYSTEM_REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>\s*/g;
+const TASK_NOTIFICATION =
+  /<task-notification>[\s\S]*?<\/task-notification>(?:[ \t]*\r?\n[ \t]*Full transcript available at:[^\r\n]*)?\s*/g;
+const SKILL_CONTENT = /<skill_content\b[^>]*>[\s\S]*?<\/skill_content>\s*/g;
 const ATTACHED_IMAGE_PATTERN =
   "<attached[-_]image(?:\\s+(?:\"[^\"]*\"|'[^']*'|[^>\"'])*)?(?:\\s*\\/>|\\s*>(?:\\s*<\\/attached[-_]image\\s*>)?)";
 const ATTACHED_IMAGE_LINE = new RegExp(
@@ -34,6 +42,8 @@ const ATTACHED_IMAGE_COUNT = new RegExp(ATTACHED_IMAGE_PATTERN, "gi");
 function cleanUserText(raw: string): string {
   return raw
     .replace(SYSTEM_REMINDER, "")
+    .replace(TASK_NOTIFICATION, "")
+    .replace(SKILL_CONTENT, "")
     .replace(ATTACHED_IMAGE_LINE, "")
     .replace(ATTACHED_IMAGE_INLINE, (match, offset: number, source: string) => {
       const before = offset > 0 ? source[offset - 1] : "\n";
@@ -130,6 +140,34 @@ function imageDimensionsFromBase64(data: string): { width: number; height: numbe
   return undefined;
 }
 
+function mediaTypeFromBase64(data: string): string {
+  try {
+    const bytes = Buffer.from(data.slice(0, 32), "base64");
+    if (bytes.length >= 4 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+      return "image/png";
+    }
+    if (bytes.length >= 4 && bytes.toString("ascii", 0, 4) === "GIF8") {
+      return "image/gif";
+    }
+    if (bytes.length >= 12 && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP") {
+      return "image/webp";
+    }
+  } catch {
+    // Fall back to JPEG below.
+  }
+  return "image/jpeg";
+}
+
+function countImageParts(content: unknown): number {
+  if (!Array.isArray(content)) return 0;
+  let count = 0;
+  for (const item of content) {
+    const part = asRecord(item);
+    if (part?.type === "image") count += 1;
+  }
+  return count;
+}
+
 function extractAttachmentsFromContent(content: unknown, keyPrefix: string): ChatAttachment[] {
   if (!Array.isArray(content)) return [];
   const attachments: ChatAttachment[] = [];
@@ -140,10 +178,26 @@ function extractAttachmentsFromContent(content: unknown, keyPrefix: string): Cha
     if (!source) continue;
     let mediaType: string | undefined;
     let data: string | undefined;
-    if (source.type === "base64" && typeof source.data === "string" && source.data.length > 0) {
-      mediaType =
-        typeof source.media_type === "string" && source.media_type ? source.media_type : "image/jpeg";
-      data = source.data;
+    const explicitMediaType =
+      typeof source.media_type === "string" && source.media_type
+        ? source.media_type
+        : typeof source.mediaType === "string" && source.mediaType
+          ? source.mediaType
+          : undefined;
+    if (
+      (source.type === "base64" || source.type === "letta" || source.type === undefined) &&
+      typeof source.data === "string" &&
+      source.data.trim().length > 0
+    ) {
+      const rawData = source.data.trim();
+      const dataUrlMatch = /^data:([^;,]+);base64,(.+)$/i.exec(rawData);
+      if (dataUrlMatch) {
+        mediaType = explicitMediaType ?? dataUrlMatch[1];
+        data = dataUrlMatch[2];
+      } else {
+        data = rawData;
+        mediaType = explicitMediaType ?? mediaTypeFromBase64(rawData);
+      }
     } else if (source.type === "url" && typeof source.url === "string") {
       const match = /^data:([^;,]+);base64,(.+)$/i.exec(source.url);
       if (match) {
@@ -170,7 +224,7 @@ function clip(text: string): string {
   return `${text.slice(0, MAX_TOOL_OUTPUT_CHARS)}\n... ${hidden.toLocaleString()} more characters`;
 }
 
-export function toChatRow(row: TranscriptRow): ChatRow {
+export function toChatRow(row: TranscriptRow & { date?: string }, date?: string): ChatRow {
   if (row.kind === "tool_call") {
     return {
       kind: "tool_call",
@@ -184,11 +238,18 @@ export function toChatRow(row: TranscriptRow): ChatRow {
         : {}),
     };
   }
+  const resolvedDate =
+    typeof date === "string" && date
+      ? date
+      : typeof row.date === "string" && row.date
+        ? row.date
+        : undefined;
   return {
     kind: row.kind,
     key: row.key,
     text: row.kind === "user" ? cleanUserText(row.text) : row.text,
     ...(row.otid ? { otid: row.otid } : {}),
+    ...(resolvedDate ? { date: resolvedDate } : {}),
   };
 }
 
@@ -242,31 +303,76 @@ function hasTextPart(content: unknown): boolean {
 /** Project a persisted history page (newest first) into renderer rows. */
 export function projectHistory(messages: readonly LettaConversationMessage[]): ChatRow[] {
   const userAttachments = new Map<string, ChatAttachment[]>();
+  const userImagePartCounts = new Map<string, number>();
+  const rowDates = new Map<string, string>();
   const normalizedMessages: LettaConversationMessage[] = [];
 
   for (const message of [...messages].reverse()) {
     const record = asRecord(message);
+    if (record) {
+      const textKind =
+        record.message_type === "user_message"
+          ? "user"
+          : record.message_type === "assistant_message"
+            ? "assistant"
+            : record.message_type === "reasoning_message"
+              ? "reasoning"
+              : undefined;
+      if (textKind) {
+        const msgDate =
+          typeof record.date === "string" && record.date.trim().length > 0
+            ? record.date
+            : undefined;
+        if (msgDate) {
+          const otid = typeof record.otid === "string" && record.otid ? record.otid : undefined;
+          const id = typeof record.id === "string" && record.id ? record.id : undefined;
+          if (otid && !rowDates.has(`${textKind}:otid:${otid}`)) {
+            rowDates.set(`${textKind}:otid:${otid}`, msgDate);
+          }
+          if (id && !rowDates.has(`${textKind}:uuid:${id}`)) {
+            rowDates.set(`${textKind}:uuid:${id}`, msgDate);
+          }
+        }
+      }
+    }
+
     if (record?.message_type !== "user_message") {
       normalizedMessages.push(message);
       continue;
     }
+    // Clients such as chat.letta.com and Hearthside persist plain string
+    // content while Alice Desktop persists content part arrays. Normalize
+    // strings to a single text part before rebasing so both shapes take the
+    // exact same path.
+    let content: unknown =
+      typeof record.content === "string"
+        ? [{ type: "text", text: record.content }]
+        : record.content;
+
     const otid = typeof record.otid === "string" && record.otid ? record.otid : undefined;
     const id = typeof record.id === "string" && record.id ? record.id : undefined;
     const identity = otid ? `user:otid:${otid}` : id ? `user:uuid:${id}` : undefined;
-    if (identity) {
-      const attachments = extractAttachmentsFromContent(record.content, identity);
+    if (identity && Array.isArray(content)) {
+      const imagePartCount = countImageParts(content);
+      if (imagePartCount > 0) {
+        userImagePartCounts.set(identity, imagePartCount);
+      }
+      const attachments = extractAttachmentsFromContent(content, identity);
       if (attachments.length > 0) {
         userAttachments.set(identity, attachments);
-        if (!hasTextPart(record.content) && Array.isArray(record.content)) {
-          normalizedMessages.push({
-            ...record,
-            content: [...record.content, { type: "text", text: " " }],
-          } as unknown as LettaConversationMessage);
-          continue;
-        }
+      }
+      if (imagePartCount > 0 && !hasTextPart(content)) {
+        content = [...content, { type: "text", text: " " }];
       }
     }
-    normalizedMessages.push(message);
+    if (content !== record.content) {
+      normalizedMessages.push({
+        ...record,
+        content,
+      } as unknown as LettaConversationMessage);
+    } else {
+      normalizedMessages.push(message);
+    }
   }
   normalizedMessages.reverse();
 
@@ -285,9 +391,14 @@ export function projectHistory(messages: readonly LettaConversationMessage[]): C
       continue;
     }
 
-    const attachments = row.kind === "user" ? userAttachments.get(rowIdentity(row)) : undefined;
-    const missingAttachmentCount =
+    const identity = rowIdentity(row);
+    const date = rowDates.get(identity) ?? rowDates.get(row.key);
+    const attachments = row.kind === "user" ? userAttachments.get(identity) : undefined;
+    const imagePartCount = row.kind === "user" ? (userImagePartCounts.get(identity) ?? 0) : 0;
+    const unextractedImageCount = Math.max(0, imagePartCount - (attachments?.length ?? 0));
+    const markerMissingCount =
       source.kind === "user" && !attachments?.length ? countAttachmentMarkers(source.text) : 0;
+    const missingAttachmentCount = Math.max(unextractedImageCount, markerMissingCount);
 
     if (
       row.text ||
@@ -303,6 +414,7 @@ export function projectHistory(messages: readonly LettaConversationMessage[]): C
       }
       projected.push({
         ...row,
+        ...(date ? { date } : {}),
         ...(attachments?.length ? { attachments } : {}),
         ...(missingAttachmentCount > 0 ? { missingAttachmentCount } : {}),
       });

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { isAgentBlockStart, visibleTranscriptRows } from "../lib/rows";
+import { isAgentBlockStart, shouldShowRowTimestamp, visibleTranscriptRows } from "../lib/rows";
 import { EMPTY_CHAT, NEW_CHAT, selectCwd, useAppStore } from "../store";
 import type { ChatRow } from "../types";
 import { ApprovalPanel } from "./ApprovalPanel";
@@ -237,6 +237,7 @@ export function ChatView() {
                 running={running}
                 active={running && index === visibleRows.length - 1}
                 showAvatar={isAgentBlockStart(visibleRows, index)}
+                showTimestamp={shouldShowRowTimestamp(visibleRows, index)}
               />
             ))}
             {chat.error && (

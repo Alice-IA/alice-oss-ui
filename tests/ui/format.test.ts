@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   folderName,
+  formatMessageFullDate,
+  formatMessageTime,
   modelLabel,
   relativeTime,
   relativeToFolder,
@@ -77,5 +79,62 @@ describe("tools", () => {
     expect(toolLabel("exec_command")).toBe("Exec command");
     expect(toolLabel("WebFetch")).toBe("Web Fetch");
     expect(toolLabel("mcp__github__list_issues")).toBe("Github: list issues");
+  });
+});
+
+describe("formatMessageTime & formatMessageFullDate", () => {
+  // Use local-time Dates so calendar-day comparisons are timezone-independent.
+  const now = new Date(2026, 11, 2, 16, 15, 0); // Dec 2, 2026 16:15 local
+  const sameDay = new Date(2026, 11, 2, 14, 32, 0).toISOString();
+  const prevDay = new Date(2026, 11, 1, 14, 32, 0).toISOString();
+  const older = new Date(2026, 10, 30, 9, 47, 0).toISOString();
+
+  it("formats same-day timestamps as time only via Intl.DateTimeFormat", () => {
+    expect(formatMessageTime(sameDay, { now, locale: "en-GB" })).toBe("14:32");
+    expect(formatMessageTime(sameDay, { now, locale: "en-US" })).toBe(
+      new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit" }).format(new Date(sameDay)),
+    );
+  });
+
+  it("formats previous-day timestamps with locale-resolved yesterday plus time", () => {
+    expect(formatMessageTime(prevDay, { now, locale: "en-GB" })).toBe("Yesterday 14:32");
+    const esTime = new Intl.DateTimeFormat("es-MX", { hour: "2-digit", minute: "2-digit" }).format(
+      new Date(prevDay),
+    );
+    expect(formatMessageTime(prevDay, { now, locale: "es-MX" })).toBe(`Ayer ${esTime}`);
+  });
+
+  it("formats older timestamps with day, short month, and time", () => {
+    expect(formatMessageTime(older, { now, locale: "en-GB" })).toBe(
+      new Intl.DateTimeFormat("en-GB", {
+        day: "numeric",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+      }).format(new Date(older)),
+    );
+    expect(formatMessageTime(older, { now, locale: "es-MX" })).toBe(
+      new Intl.DateTimeFormat("es-MX", {
+        day: "numeric",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+      }).format(new Date(older)),
+    );
+  });
+
+  it("formats full date tooltips including year and returns empty for missing or invalid dates", () => {
+    expect(formatMessageFullDate(older, { locale: "en-GB" })).toBe(
+      new Intl.DateTimeFormat("en-GB", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      }).format(new Date(older)),
+    );
+    expect(formatMessageTime(undefined, { now })).toBe("");
+    expect(formatMessageTime("not-a-date", { now })).toBe("");
+    expect(formatMessageFullDate("not-a-date")).toBe("");
   });
 });

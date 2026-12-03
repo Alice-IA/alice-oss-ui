@@ -1,7 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { folderName, shortPath } from "../lib/format";
-import { shouldShowContextGauge } from "../lib/rows";
+import {
+  CONTEXT_WINDOW_UNKNOWN_TITLE,
+  contextGaugeMetrics,
+  shouldShowContextGauge,
+} from "../lib/rows";
 import { NEW_CHAT, resolveContextWindow, selectCwd, selectEffectiveEnvironment, selectModel, supportedEffortsFor, targetKeyFor, useAppStore } from "../store";
 import type { PermissionMode } from "../types";
 import { EnvironmentPicker } from "./EnvironmentPicker";
@@ -492,16 +496,18 @@ function ContextGauge({
     };
   }, [open]);
 
-  const hasWindow = limit !== null && limit > 0;
-  const ratio = hasWindow ? Math.min(Math.max(tokens / limit, 0), 1) : null;
-  const percent = hasWindow ? Math.round((tokens / limit) * 100) : null;
+  const { ratio, percent, barWidthPercent } = contextGaugeMetrics(tokens, limit);
   const r = 5.5;
   const c = 2 * Math.PI * r;
   const dash = ratio !== null ? c * ratio : 0;
   const summary =
-    percent !== null && limit !== null
+    ratio !== null && percent !== null && limit !== null
       ? `${tokens.toLocaleString()} of ${limit.toLocaleString()} tokens (${percent}%)`
-      : `${tokens.toLocaleString()} tokens used`;
+      : `${tokens.toLocaleString()} tokens used — ${CONTEXT_WINDOW_UNKNOWN_TITLE}`;
+  const triggerTitle =
+    ratio !== null && percent !== null && limit !== null
+      ? summary
+      : `${tokens.toLocaleString()} tokens used. ${CONTEXT_WINDOW_UNKNOWN_TITLE}`;
   const hasReplyCounts = promptTokens !== null || completionTokens !== null;
   const replyParts: string[] = [];
   if (promptTokens !== null) replyParts.push(`${formatTokens(promptTokens)} read`);
@@ -515,25 +521,31 @@ function ContextGauge({
         aria-expanded={open}
         aria-haspopup="dialog"
         className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-1.5 text-xs text-muted tabular-nums transition-colors hover:text-ink-900 outline-none"
-        title={summary}
+        title={triggerTitle}
       >
-        {ratio !== null && (
-          <svg viewBox="0 0 16 16" className="h-3.5 w-3.5 -rotate-90" aria-hidden="true">
-            <circle cx="8" cy="8" r={r} fill="none" stroke="currentColor" strokeWidth="2" opacity="0.22" />
-            {dash > 0 && (
-              <circle
-                cx="8"
-                cy="8"
-                r={r}
-                fill="none"
-                stroke="var(--color-accent)"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeDasharray={`${dash} ${c}`}
-              />
-            )}
-          </svg>
-        )}
+        <svg viewBox="0 0 16 16" className="h-3.5 w-3.5 -rotate-90" aria-hidden="true">
+          <circle
+            cx="8"
+            cy="8"
+            r={r}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            opacity={ratio === null ? 0.35 : 0.22}
+          />
+          {ratio !== null && dash > 0 && (
+            <circle
+              cx="8"
+              cy="8"
+              r={r}
+              fill="none"
+              stroke="var(--color-accent)"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeDasharray={`${dash} ${c}`}
+            />
+          )}
+        </svg>
         <span>{percent !== null ? `${percent}%` : formatTokens(tokens)}</span>
       </button>
       {open && (
@@ -543,11 +555,16 @@ function ContextGauge({
           className="absolute bottom-full right-0 z-50 mb-2 w-72 rounded-xl border border-border bg-surface-secondary p-3.5 shadow-elevated"
         >
           <div className="text-sm font-semibold text-ink-900">Context</div>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-surface-tertiary">
-            <div
-              className="h-full rounded-full bg-accent transition-[width]"
-              style={{ width: `${ratio !== null ? Math.round(ratio * 100) : 0}%` }}
-            />
+          <div
+            className="mt-2 h-1.5 w-full overflow-hidden rounded-full border border-border/60 bg-surface-tertiary"
+            title={ratio === null ? CONTEXT_WINDOW_UNKNOWN_TITLE : summary}
+          >
+            {ratio !== null && (
+              <div
+                className="h-full rounded-full transition-[width]"
+                style={{ width: `${barWidthPercent}%`, backgroundColor: "var(--color-accent)" }}
+              />
+            )}
           </div>
           <div className="mt-2 text-xs text-ink-800 tabular-nums">{summary}</div>
           {hasReplyCounts && (

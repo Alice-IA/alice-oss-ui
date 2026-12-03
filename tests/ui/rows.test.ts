@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  contextGaugeMetrics,
   isAgentBlockStart,
   isResolvedAndPermittedToolCall,
   mergeHistory,
@@ -7,6 +8,7 @@ import {
   optimisticUserRow,
   rowIdentity,
   shouldShowContextGauge,
+  shouldShowRowTimestamp,
   upsertRows,
   visibleTranscriptRows,
 } from "../../src/ui/lib/rows";
@@ -93,6 +95,26 @@ describe("mergeHistory", () => {
       attachments,
     });
   });
+
+  it("preserves optimistic user attachments when a merged row lacks attachments", () => {
+    const attachments = [
+      { id: "att-1", name: "a.jpg", data: "abc", mediaType: "image/jpeg", width: 100, height: 80 },
+      { id: "att-2", name: "b.jpg", data: "def", mediaType: "image/jpeg", width: 200, height: 120 },
+    ];
+    const optimistic = optimisticUserRow("two screenshots", "o-att", attachments);
+    const savedWithoutAtts = text("user", "user:uuid:server", "two screenshots", "o-att");
+
+    expect(upsertRows([optimistic], [savedWithoutAtts])).toEqual([
+      { ...savedWithoutAtts, attachments },
+    ]);
+    expect(mergeHistory([savedWithoutAtts], [optimistic])).toEqual([
+      { ...savedWithoutAtts, attachments },
+    ]);
+    expect(mergeTail([text("user", "u0", "earlier"), optimistic], [savedWithoutAtts])).toEqual([
+      text("user", "u0", "earlier"),
+      { ...savedWithoutAtts, attachments },
+    ]);
+  });
 });
 
 describe("mergeTail", () => {
@@ -176,6 +198,32 @@ describe("mergeTail", () => {
     const current = [text("user", "u1", "old")];
     const tail = [text("user", "u50", "way newer"), text("assistant", "a50", "reply")];
     expect(mergeTail(current, tail).map((row) => row.key)).toEqual(["u1", "u50", "a50"]);
+  });
+
+  it("keeps an in-flight optimistic user row that the tail does not have yet", () => {
+    // The user just sent "u2". It is on screen but the server has not echoed it,
+    // so the tail knows u1 and a1 and nothing else. Merging must not drop it.
+    const current = [
+      text("user", "u1", "first"),
+      text("assistant", "a1", "reply"),
+      text("user", "u2", "just sent"),
+    ];
+    const tail = [text("user", "u1", "first"), text("assistant", "a1", "reply")];
+
+    expect(mergeTail(current, tail).map((row) => row.key)).toEqual(["u1", "a1", "u2"]);
+  });
+
+  it("keeps a screen-only row in place between two tail rows", () => {
+    // The optimistic row sits in the middle of the overlap window. It must keep
+    // its position, not be pushed to the end of the merged list.
+    const current = [
+      text("user", "u1", "first"),
+      text("user", "u2", "just sent"),
+      text("assistant", "a1", "reply"),
+    ];
+    const tail = [text("user", "u1", "first"), text("assistant", "a1", "reply")];
+
+    expect(mergeTail(current, tail).map((row) => row.key)).toEqual(["u1", "u2", "a1"]);
   });
 });
 
@@ -345,6 +393,34 @@ describe("general settings gating", () => {
     expect(shouldShowContextGauge(true, null)).toBe(false);
     expect(shouldShowContextGauge(false, null)).toBe(false);
   });
+
+  it("derives ContextGauge ratio, percent, and bar width from one clamped ratio", () => {
+    expect(contextGaugeMetrics(616_000, 1_000_000)).toEqual({
+      ratio: 0.616,
+      percent: 62,
+      barWidthPercent: 61.6,
+    });
+    expect(contextGaugeMetrics(1_250_000, 1_000_000)).toEqual({
+      ratio: 1,
+      percent: 100,
+      barWidthPercent: 100,
+    });
+    expect(contextGaugeMetrics(-50, 1_000_000)).toEqual({
+      ratio: 0,
+      percent: 0,
+      barWidthPercent: 0,
+    });
+    expect(contextGaugeMetrics(616_000, null)).toEqual({
+      ratio: null,
+      percent: null,
+      barWidthPercent: 0,
+    });
+    expect(contextGaugeMetrics(616_000, 0)).toEqual({
+      ratio: null,
+      percent: null,
+      barWidthPercent: 0,
+    });
+  });
 });
 
 describe("agent block avatar grouping", () => {
@@ -399,6 +475,98 @@ describe("agent block avatar grouping", () => {
       true,  // a0 at index 0 survives hidden r0 + t-ok
       false, // u1
       true,  // a1 after u1 survives hidden r1 + t-ok
+    ]);
+  });
+});
+
+describe("per-message timestamp grouping", () => {
+  const dated = (
+    kind: "user" | "assistant" | "reasoning",
+    key: string,
+    value: string,
+    minutesOffset: number,
+  ): ChatRow => ({
+    kind,
+    key,
+    text: value,
+    date: new Date(Date.UTC(2026, 10, 30, 14, 0, 0) + minutesOffset * 60_000).toISOString(),
+  });
+
+  it("shows timestamps on first message, after >5 min gaps, and on the last message while omitting rapid runs", () => {
+    const rows: ChatRow[] = [
+      dated("user", "u1", "First", 0),
+      dated("assistant", "a1", "Rapid 1", 1),
+      dated("user", "u2", "Rapid 2", 2),
+      dated("assistant", "a2", "Exact 5m boundary", 7), // exactly 5 min after u2 -> omitted
+      dated("user", "u3", "After 6m gap", 13),          // 6 min after a2 -> shown
+      dated("assistant", "a3", "Rapid reply", 14),      // last message -> shown
+    ];
+
+    expect(rows.map((_, i) => shouldShowRowTimestamp(rows, i))).toEqual([
+      true,  // first message
+      false, // rapid
+      false, // rapid
+      false, // exact 5m is not > 5m
+      true,  // > 5m gap
+      true,  // last message
+    ]);
+  });
+
+  it("never lets rows hidden by showReasoning or showToolExecutions suppress a visible timestamp", () => {
+    const completedTool: ChatRow = {
+      kind: "tool_call",
+      key: "tool_call:id:t-hidden",
+      toolCallId: "t-hidden",
+      toolName: "Bash",
+      toolInput: { command: "ls" },
+      status: "complete",
+      result: { content: "ok", isError: false },
+    };
+    const allRows: ChatRow[] = [
+      dated("user", "u1", "Start task", 0),
+      dated("reasoning", "r1", "Mid-turn thought at +3m", 3),
+      completedTool,
+      dated("assistant", "a1", "Finished at +6m", 6),
+      dated("user", "u2", "Follow-up at +7m", 7),
+    ];
+
+    // With reasoning & tool calls hidden, u1 (+0m) is immediately before a1 (+6m) -> gap is 6m > 5m -> a1 shows its time!
+    const visibleHidden = visibleTranscriptRows(allRows, {
+      showReasoning: false,
+      showToolExecutions: false,
+    });
+    expect(visibleHidden.map((r) => r.key)).toEqual(["u1", "a1", "u2"]);
+    expect(visibleHidden.map((_, i) => shouldShowRowTimestamp(visibleHidden, i))).toEqual([
+      true, // u1 (first)
+      true, // a1 (6m after previous visible row u1 — hidden r1 at +3m did NOT suppress it)
+      true, // u2 (last)
+    ]);
+
+    // When reasoning IS visible, reasoning/tool rows themselves never show a timestamp,
+    // and visible r1 (+3m) is only 3m before a1 (+6m).
+    const visibleAll = visibleTranscriptRows(allRows, {
+      showReasoning: true,
+      showToolExecutions: true,
+    });
+    expect(visibleAll.map((_, i) => shouldShowRowTimestamp(visibleAll, i))).toEqual([
+      true,  // u1 (first)
+      false, // r1 (reasoning never shows)
+      false, // t-hidden (tool_call never shows)
+      false, // a1 (only 3m after visible r1)
+      true,  // u2 (last)
+    ]);
+  });
+
+  it("never shows timestamps on empty streaming rows or undated rows", () => {
+    const rows: ChatRow[] = [
+      { kind: "user", key: "u-undated", text: "No date" },
+      dated("assistant", "a1", "Dated reply", 1),
+      { kind: "assistant", key: "a-streaming", text: "", date: new Date(Date.UTC(2026, 10, 30, 14, 10)).toISOString() },
+    ];
+    expect(rows.map((_, i) => shouldShowRowTimestamp(rows, i))).toEqual([
+      false, // undated
+      true,  // last non-empty dated message
+      false, // empty streaming bubble
     ]);
   });
 });

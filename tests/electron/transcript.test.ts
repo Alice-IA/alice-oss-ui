@@ -253,6 +253,215 @@ describe("projectHistory", () => {
       missingAttachmentCount: 2,
     });
   });
+
+  it("projects string user_message content into one user row and preserves order across mixed string/array shapes", () => {
+    const single = projectHistory(
+      page({
+        message_type: "user_message",
+        otid: "o-str",
+        content: "Antes de empezar a hacer algo, quiero bien desglosado la entrega A",
+      }),
+    );
+    expect(single).toHaveLength(1);
+    expect(single[0]).toMatchObject({
+      kind: "user",
+      otid: "o-str",
+      text: "Antes de empezar a hacer algo, quiero bien desglosado la entrega A",
+    });
+
+    const mixed = projectHistory(
+      page(
+        { message_type: "user_message", otid: "o-1", content: "first from hearthside" },
+        { message_type: "assistant_message", content: "reply 1" },
+        {
+          message_type: "user_message",
+          otid: "o-2",
+          content: [{ type: "text", text: "second from desktop" }],
+        },
+        { message_type: "assistant_message", content: "reply 2" },
+        { message_type: "user_message", otid: "o-3", content: "third from chat.letta.com" },
+      ),
+    );
+    expect(mixed.map((r) => (r.kind === "tool_call" ? r.kind : `${r.kind}:${r.text}`))).toEqual([
+      "user:first from hearthside",
+      "assistant:reply 1",
+      "user:second from desktop",
+      "assistant:reply 2",
+      "user:third from chat.letta.com",
+    ]);
+  });
+
+  it("exposes two attachments from a history user_message carrying two image parts (letta and base64 sources)", () => {
+    const png1 = Buffer.alloc(24);
+    png1.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+    png1.writeUInt32BE(990, 16);
+    png1.writeUInt32BE(603, 20);
+
+    const png2 = Buffer.alloc(24);
+    png2.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+    png2.writeUInt32BE(970, 16);
+    png2.writeUInt32BE(602, 20);
+
+    const data1 = png1.toString("base64");
+    const data2 = png2.toString("base64");
+
+    const rows = projectHistory(
+      page({
+        message_type: "user_message",
+        otid: "o-two-imgs",
+        content: [
+          { type: "text", text: "Compare these two screenshots" },
+          {
+            type: "image",
+            source: { type: "letta", file_id: "file-1", media_type: "image/png", data: data1 },
+          },
+          {
+            type: "image",
+            source: { type: "base64", media_type: "image/png", data: data2 },
+          },
+        ],
+      }),
+    );
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      kind: "user",
+      otid: "o-two-imgs",
+      text: "Compare these two screenshots",
+      attachments: [
+        { mediaType: "image/png", data: data1, width: 990, height: 603 },
+        { mediaType: "image/png", data: data2, width: 970, height: 602 },
+      ],
+    });
+    expect(rows[0] && "missingAttachmentCount" in rows[0]).toBe(false);
+  });
+
+  it("falls back to missingAttachmentCount when image extraction genuinely fails", () => {
+    const rows = projectHistory(
+      page({
+        message_type: "user_message",
+        otid: "o-unextracted",
+        content: [
+          { type: "image", source: { type: "letta", file_id: "file-1", media_type: "image/jpeg", data: null } },
+          { type: "image", source: { type: "letta", file_id: "file-2", media_type: "image/jpeg", data: null } },
+        ],
+      }),
+    );
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      kind: "user",
+      otid: "o-unextracted",
+      text: "",
+      missingAttachmentCount: 2,
+    });
+  });
+
+  it("drops pure <task-notification> user messages and strips trailing notifications from real messages", () => {
+    const pureOnly = projectHistory(
+      page(
+        {
+          message_type: "user_message",
+          otid: "o-notif-1",
+          content:
+            "<task-notification>\n<task-id>exec_229</task-id>\n<status>completed</status>\n<result>ok</result>\n</task-notification>",
+        },
+        {
+          message_type: "user_message",
+          otid: "o-notif-2",
+          content:
+            "<task-notification>\n<task-id>exec_250</task-id>\n<status>failed</status>\n<usage>duration_ms: 120</usage>\n</task-notification>\nFull transcript available at: C:\\Users\\test\\AppData\\Local\\Temp\\exec_250.log",
+        },
+        {
+          message_type: "user_message",
+          otid: "o-notif-arr",
+          content: [
+            {
+              type: "text",
+              text: "<task-notification>\n<task-id>task_6</task-id>\n<status>completed</status>\n</task-notification>\nFull transcript available at: /tmp/task_6.log",
+            },
+          ],
+        },
+      ),
+    );
+    expect(pureOnly).toEqual([]);
+
+    const mixed = projectHistory(
+      page(
+        {
+          message_type: "user_message",
+          otid: "o-mixed-str",
+          content:
+            "Please ship the fix\n\n<task-notification>\n<task-id>exec_229</task-id>\n<status>completed</status>\n</task-notification>\nFull transcript available at: /tmp/exec_229.log",
+        },
+        {
+          message_type: "user_message",
+          otid: "o-mixed-arr",
+          content: [
+            { type: "text", text: "Keep this user text" },
+            {
+              type: "text",
+              text: "\n\n<task-notification>\n<task-id>exec_251</task-id>\n<status>completed</status>\n</task-notification>",
+            },
+          ],
+        },
+      ),
+    );
+    expect(mixed).toHaveLength(2);
+    expect(mixed[0]).toMatchObject({ kind: "user", otid: "o-mixed-str", text: "Please ship the fix" });
+    expect(mixed[1]).toMatchObject({ kind: "user", otid: "o-mixed-arr", text: "Keep this user text" });
+  });
+
+  it("carries message ISO dates through projection onto text rows only and leaves unpaired rows undated", () => {
+    const t1 = "2026-11-30T09:47:56.522Z";
+    const t2 = "2026-11-30T09:48:02.100Z";
+    const t3 = "2026-11-30T09:48:10.000Z";
+
+    const rows = projectHistory([
+      {
+        id: "msg-4",
+        message_type: "assistant_message",
+        content: "Undated reply",
+      },
+      {
+        id: "msg-3",
+        date: t3,
+        message_type: "assistant_message",
+        content: "Done",
+      },
+      {
+        id: "msg-2-ret",
+        date: t2,
+        message_type: "tool_return_message",
+        tool_call_id: "tc-1",
+        tool_return: "ok",
+        status: "success",
+      },
+      {
+        id: "msg-2-req",
+        date: t2,
+        message_type: "approval_request_message",
+        tool_call: { tool_call_id: "tc-1", name: "Bash", arguments: '{"command":"ls"}' },
+      },
+      {
+        id: "msg-1",
+        otid: "otid-dated",
+        date: t1,
+        message_type: "user_message",
+        content: "list files",
+      },
+    ] as unknown as LettaConversationMessage[]);
+
+    expect(rows.map((r) => r.kind)).toEqual(["user", "tool_call", "assistant", "assistant"]);
+    // User row matched by otid carries server date.
+    expect(rows[0]).toMatchObject({ kind: "user", otid: "otid-dated", date: t1 });
+    // Tool row never carries a date field.
+    expect("date" in rows[1]!).toBe(false);
+    // Assistant row matched by uuid (no otid) carries server date.
+    expect(rows[2]).toMatchObject({ kind: "assistant", key: "assistant:uuid:msg-3", date: t3 });
+    // Undated historical row leaves date undefined (never invents a clock).
+    expect(rows[3]?.kind === "assistant" && rows[3].date).toBeUndefined();
+  });
 });
 
 describe("mergeHistory", () => {
@@ -308,5 +517,33 @@ describe("extractUsageStats", () => {
       }),
     ).toEqual({ contextTokens: null, promptTokens: null, completionTokens: null });
     expect(extractUsageStats({ type: "assistant", content: "hi" })).toBeUndefined();
+  });
+
+  it("drops pure <skill_content> user messages and keeps the rest of the text", () => {
+    const pureOnly = projectHistory(
+      page(
+        {
+          message_type: "user_message",
+          otid: "o-skill-1",
+          content:
+            '<skill_content name="self-configuration">\n---\nname: self-configuration\n---\n\n# Self-Configuration\n\nBody.\n</skill_content>',
+        },
+      ),
+    );
+    expect(pureOnly).toEqual([]);
+
+    const mixed = projectHistory(
+      page(
+        {
+          message_type: "user_message",
+          otid: "o-skill-mixed",
+          content:
+            'Real question about the graph\n\n<skill_content name="self-configuration">\nname: self-configuration\n</skill_content>',
+        },
+      ),
+    );
+    expect(mixed.map((row) => (row.kind === "tool_call" ? "" : row.text.trim()))).toEqual([
+      "Real question about the graph",
+    ]);
   });
 });

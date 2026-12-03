@@ -8,6 +8,7 @@ import {
   type LettaConversation,
   type TranscriptAccumulator,
   type TranscriptRow,
+  type UpdateAgentOptions,
 } from "@letta-ai/letta-agent-sdk";
 import type {
   AgentDetails,
@@ -61,6 +62,8 @@ type Turn = {
   accumulator: TranscriptAccumulator;
   /** Last version of each row sent to the renderer, for identity diffing. */
   sent: Map<string, TranscriptRow>;
+  /** First-seen ISO timestamp per live text row so streaming rows do not tick. */
+  rowDates: Map<string, string>;
   approvals: Map<string, PendingApproval>;
   activity: string | null;
   flushTimer: NodeJS.Timeout | null;
@@ -459,10 +462,52 @@ export async function reconnect(): Promise<ConnectionState> {
 
 // --- Agents and models ------------------------------------------------------
 
-function parseContextWindowLimit(agent: LettaAgent): number | null {
+export function parseContextWindowLimit(agent: LettaAgent): number | null {
+  const topLevel = (agent as { context_window_limit?: unknown }).context_window_limit;
   const settings = agent.model_settings as { context_window_limit?: unknown } | null | undefined;
-  const raw = settings?.context_window_limit;
-  return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : null;
+  const llmContext = (agent.llm_config as { context_window?: unknown } | null | undefined)?.context_window;
+  for (const raw of [topLevel, settings?.context_window_limit, llmContext]) {
+    if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) return raw;
+  }
+  return null;
+}
+
+function asPlainRecord(value: unknown): Record<string, unknown> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  return value as Record<string, unknown>;
+}
+
+/**
+ * Build an `agents.update` payload that merges into the existing agent's
+ * `model_settings` and preserves `contextWindowLimit` when only the model
+ * changes, rather than replacing `model_settings` wholesale.
+ */
+export function buildAgentUpdatePayload(
+  existing: LettaAgent,
+  update: AgentUpdate,
+): UpdateAgentOptions {
+  const existingSettings = asPlainRecord(existing.model_settings);
+  const existingLimit = parseContextWindowLimit(existing);
+  const effectiveLimit =
+    update.contextWindowLimit !== undefined ? update.contextWindowLimit : existingLimit;
+
+  let mergedSettings: Record<string, unknown> | undefined;
+  if (existingSettings) {
+    mergedSettings = { ...existingSettings };
+    if (update.contextWindowLimit !== undefined && "context_window_limit" in mergedSettings) {
+      mergedSettings.context_window_limit = update.contextWindowLimit;
+    }
+  }
+
+  return {
+    ...(update.model ? { model: update.model } : {}),
+    ...(mergedSettings
+      ? { modelSettings: mergedSettings as UpdateAgentOptions["modelSettings"] }
+      : {}),
+    ...(effectiveLimit !== null && effectiveLimit !== undefined
+      ? { contextWindowLimit: effectiveLimit }
+      : {}),
+  };
 }
 
 function toAgentSummary(agent: LettaAgent): AgentSummary {
@@ -497,16 +542,19 @@ export async function getAgent(agentId: string): Promise<AgentDetails> {
   return { ...toAgentSummary(agent), system: agent.system ?? "" };
 }
 
+export async function updateAgentWithClient(
+  sdk: Pick<LettaAgentClient, "agents">,
+  agentId: string,
+  update: AgentUpdate,
+): Promise<AgentSummary> {
+  const existing = await sdk.agents.retrieve(agentId);
+  const payload = buildAgentUpdatePayload(existing, update);
+  return toAgentSummary(await sdk.agents.update(agentId, payload));
+}
+
 export async function updateAgent(agentId: string, update: AgentUpdate): Promise<AgentSummary> {
   const sdk = await ensureClient();
-  return toAgentSummary(
-    await sdk.agents.update(agentId, {
-      ...(update.model ? { model: update.model } : {}),
-      ...(update.contextWindowLimit !== undefined
-        ? { contextWindowLimit: update.contextWindowLimit }
-        : {}),
-    }),
-  );
+  return updateAgentWithClient(sdk, agentId, update);
 }
 
 /** Permanently delete an agent, with its memory and conversations. */
@@ -737,13 +785,24 @@ export async function restoreConversation(conversationId: string): Promise<void>
   toConversationSummary(await sdk.conversations.update(conversationId, { archived: false }));
 }
 
+function toLiveChatRow(turn: Turn, row: TranscriptRow): ChatRow {
+  if (row.kind === "tool_call") return toChatRow(row);
+  const id = row.otid ? `${row.kind}:otid:${row.otid}` : row.key;
+  let stamped = turn.rowDates.get(id);
+  if (!stamped) {
+    stamped = new Date().toISOString();
+    turn.rowDates.set(id, stamped);
+  }
+  return toChatRow(row, stamped);
+}
+
 export async function loadHistory(conversationId: string, limit: number): Promise<HistoryResult> {
   const sdk = await ensureClient();
   const page = await sdk.conversations.listMessages(conversationId, { limit, order: "desc" });
   const history = projectHistory(page.messages);
   const turn = turns.get(conversationId);
   return {
-    rows: turn ? mergeHistory(history, turn.accumulator.rows().map(toChatRow)) : history,
+    rows: turn ? mergeHistory(history, turn.accumulator.rows().map((row) => toLiveChatRow(turn, row))) : history,
     hasMore: page.hasMore ?? page.messages.length >= limit,
     running: Boolean(turn),
     activity: turn?.activity ?? null,
@@ -764,7 +823,7 @@ function flushRows(turn: Turn): void {
   for (const row of turn.accumulator.rows()) {
     if (turn.sent.get(row.key) === row) continue;
     turn.sent.set(row.key, row);
-    changed.push(toChatRow(row));
+    changed.push(toLiveChatRow(turn, row));
   }
   if (changed.length > 0) {
     emit({ type: "turn.rows", conversationId: turn.conversationId, rows: changed });
@@ -853,6 +912,7 @@ async function runTurn(
           const keys = [...turn.sent.keys()];
           turn.accumulator.reset();
           turn.sent.clear();
+          turn.rowDates.clear();
           if (keys.length > 0) {
             emit({ type: "turn.rows.removed", conversationId: turn.conversationId, keys });
           }
@@ -925,6 +985,7 @@ export async function sendMessage(input: SendMessageInput): Promise<Conversation
     agentId: conversation.agentId,
     accumulator: createTranscriptAccumulator(),
     sent: new Map(),
+    rowDates: new Map(),
     approvals: new Map(),
     activity: "Starting",
     flushTimer: null,

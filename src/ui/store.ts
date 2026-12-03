@@ -89,8 +89,10 @@ export const NEW_CHAT = "new";
 const HISTORY_PAGE = 100;
 /** Small tail pulled when checking for messages written by another client. */
 const TAIL_PAGE = 30;
+const AGENT_REFRESH_MS = 20_000;
 const historyGeneration = new Map<string, number>();
 const lastTailRefreshError = new Map<string, string>();
+const lastAgentRefreshAt = new Map<string, number>();
 
 export type ChatState = {
   rows: ChatRow[];
@@ -1047,14 +1049,37 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     const generation = historyGeneration.get(conversationId) ?? 0;
     try {
-      const history = await api.loadHistory(conversationId, TAIL_PAGE);
+      let history = await api.loadHistory(conversationId, TAIL_PAGE);
       lastTailRefreshError.delete(conversationId);
       if ((historyGeneration.get(conversationId) ?? 0) !== generation) return;
+
+      // When another client wrote a long turn (more than TAIL_PAGE raw messages),
+      // the 30-message tail does not overlap screen rows. Widen the fetch until it
+      // bridges back to existing rows so user messages in the gap are never skipped.
+      const MAX_TAIL_BRIDGE_LIMIT = 500;
+      let widenedLimit = 0;
+      const overlapsScreen = (tailRows: readonly ChatRow[]): boolean => {
+        const screenRows = get().chats[conversationId]?.rows ?? [];
+        if (screenRows.length === 0 || tailRows.length === 0) return true;
+        const tailIds = new Set(tailRows.map(rowIdentity));
+        return screenRows.some((row) => tailIds.has(rowIdentity(row)));
+      };
+      let nextLimit = Math.max(chat.limit, HISTORY_PAGE);
+      while (history.hasMore && !overlapsScreen(history.rows) && nextLimit <= MAX_TAIL_BRIDGE_LIMIT) {
+        if ((historyGeneration.get(conversationId) ?? 0) !== generation) return;
+        widenedLimit = nextLimit;
+        history = await api.loadHistory(conversationId, nextLimit);
+        if (nextLimit >= MAX_TAIL_BRIDGE_LIMIT) break;
+        nextLimit = Math.min(nextLimit + HISTORY_PAGE, MAX_TAIL_BRIDGE_LIMIT);
+      }
+      if ((historyGeneration.get(conversationId) ?? 0) !== generation) return;
+
       set((state) =>
         patchChat(state, conversationId, (current) => {
           if (current.loading) return current;
           return {
             rows: mergeTail(current.rows, history.rows),
+            limit: Math.max(current.limit, widenedLimit),
             running: history.running,
             activity: history.running ? (current.activity ?? history.activity) : null,
             approvals: history.approvals,
@@ -1066,6 +1091,35 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (lastTailRefreshError.get(conversationId) !== message) {
         lastTailRefreshError.set(conversationId, message);
         console.warn(`[refreshChatTail] failed for ${conversationId}:`, message);
+      }
+    }
+
+    // Periodically re-read the active agent so external model/context-window
+    // changes reach the composer gauge without requiring an app restart.
+    const activeAgentId = get().agentId;
+    if (activeAgentId) {
+      const now = Date.now();
+      if (now - (lastAgentRefreshAt.get(activeAgentId) ?? 0) >= AGENT_REFRESH_MS) {
+        lastAgentRefreshAt.set(activeAgentId, now);
+        void api
+          .getAgent(activeAgentId)
+          ?.then((details) => {
+            if (!details || typeof details.id !== "string") return;
+            set((state) => ({
+              agents: state.agents.map((item) =>
+                item.id === details.id
+                  ? {
+                      ...item,
+                      name: details.name,
+                      description: details.description,
+                      model: details.model,
+                      contextWindow: details.contextWindow,
+                    }
+                  : item,
+              ),
+            }));
+          })
+          .catch(() => undefined);
       }
     }
   },
