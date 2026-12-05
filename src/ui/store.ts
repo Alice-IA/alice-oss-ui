@@ -896,7 +896,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       try {
         const settings = await api.getSettings();
         if (get().agentId === agentId) {
-          set({ mainConversationId: settings.mainConversationByAgent?.[agentId] ?? null });
+          // Fall back to the conversation the app reopens when there is no
+          // explicit main chat yet. A settings file can lose an optional key —
+          // that must not empty the Pinned section.
+          set({
+            mainConversationId:
+              settings.mainConversationByAgent?.[agentId] ??
+              settings.lastConversationByAgent?.[agentId] ??
+              null,
+          });
         }
         const stored = settings.lastConversationByAgent?.[agentId];
         if (stored && get().agentId === agentId) {
