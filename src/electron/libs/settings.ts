@@ -45,6 +45,12 @@ export type StoredSettings = {
   recentCwds?: string[];
   /** Pinned conversation ids — sorted to the top of the sidebar. */
   pinnedConversations?: string[];
+  /**
+   * Agent id -> the conversation treated as its main chat. Letta Cloud has no
+   * "default conversation" field and the primary conversation is excluded from
+   * `conversations.list`, so the app has to remember which one it is.
+   */
+  mainConversationByAgent?: Record<string, string>;
   /** Rail order for agents (ids); agents missing from the list append in API order. */
   agentOrder?: string[];
   /** Agents pinned to the top of the rail. */
@@ -216,7 +222,11 @@ export function load(): StoredSettings {
     migrateLegacySettings();
   }
   try {
-    cache = JSON.parse(readFileSync(settingsPath(), "utf8")) as StoredSettings;
+    // Strip a byte-order mark before parsing. `JSON.parse` throws on a leading
+    // BOM, and a throw here silently resets every setting to defaults — which
+    // then gets written back as a minimal file, losing secrets that can never be
+    // recovered. A file edited by an external tool can easily carry one.
+    cache = JSON.parse(readFileSync(settingsPath(), "utf8").replace(/^\uFEFF/, "")) as StoredSettings;
   } catch {
     cache = {};
   }
@@ -227,6 +237,14 @@ export function save(next: StoredSettings): void {
   cache = next;
   const path = settingsPath();
   mkdirSync(dirname(path), { recursive: true });
+  // Keep the previous file before overwriting it. Secrets here are encrypted to
+  // this machine and cannot be recovered once the ciphertext is gone, so a bad
+  // write costs a credential rather than a preference.
+  try {
+    if (existsSync(path)) copyFileSync(path, `${path}.bak`);
+  } catch {
+    // A failed backup must never block the save itself.
+  }
   writeFileSync(path, JSON.stringify(next, null, 2), { mode: 0o600 });
 }
 
@@ -288,6 +306,7 @@ export function getSettings(): AppSettings {
     permissionMode: stored.permissionMode ?? "standard",
     agentId: stored.agentIds?.[config.backend] ?? null,
     lastConversationByAgent: stored.lastConversationByAgent ?? {},
+    mainConversationByAgent: stored.mainConversationByAgent ?? {},
     recentCwds: stored.recentCwds ?? [],
     defaultCwd: homedir(),
   };
@@ -319,6 +338,12 @@ export function updateSettings(update: SettingsUpdate): { connectionChanged: boo
     next.lastConversationByAgent = {
       ...next.lastConversationByAgent,
       ...(update as { lastConversationByAgent: Record<string, string> }).lastConversationByAgent,
+    };
+  }
+  if ((update as { mainConversationByAgent?: Record<string, string> }).mainConversationByAgent) {
+    next.mainConversationByAgent = {
+      ...next.mainConversationByAgent,
+      ...(update as { mainConversationByAgent: Record<string, string> }).mainConversationByAgent,
     };
   }
   save(next);

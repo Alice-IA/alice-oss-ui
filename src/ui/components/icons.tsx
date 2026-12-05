@@ -111,8 +111,22 @@ export const ClockIcon = (props: IconProps) => (
 
 export const MemoryIcon = (props: IconProps) => (
   <Icon {...props}>
-    <path d="M5 4h10l4 4v12H5Z" />
-    <path d="M15 4v4h4M9 13h6M9 17h4" />
+    <path d="M12 5.4a2.9 2.9 0 0 0-5.7.7 2.7 2.7 0 0 0-1.7 2.7 3 3 0 0 0 .6 4.4A3 3 0 0 0 7.8 17.8 2.9 2.9 0 0 0 12 17.4Z" />
+    <path d="M12 5.4a2.9 2.9 0 0 1 5.7.7 2.7 2.7 0 0 1 1.7 2.7 3 3 0 0 1-.6 4.4 3 3 0 0 1-2.6 4.6 2.9 2.9 0 0 1-4.2-.4Z" />
+    <path d="M12 5.4v12" />
+  </Icon>
+);
+
+/**
+ * Skills: two nodes joined by a track, used for capability and wiring rather
+ * than a star, which reads as "favourite" and is already taken by starring.
+ */
+export const SkillsIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <circle cx="6.8" cy="6.8" r="2.6" />
+    <path d="M12.4 6.8H18" />
+    <path d="M6 17.2h5.6" />
+    <circle cx="17.2" cy="17.2" r="2.6" />
   </Icon>
 );
 

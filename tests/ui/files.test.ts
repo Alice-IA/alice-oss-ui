@@ -53,6 +53,7 @@ describe("files store actions", () => {
     permissionMode: "standard",
     agentId: "agent-1",
     lastConversationByAgent: {},
+    mainConversationByAgent: {},
     recentCwds: ["/workspace"],
     defaultCwd: "/home",
   };

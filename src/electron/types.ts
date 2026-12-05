@@ -28,6 +28,8 @@ export type AppSettings = {
   agentId: string | null;
   /** Agent id -> last-open conversation id. */
   lastConversationByAgent: Record<string, string>;
+  /** Agent id -> the conversation treated as its main chat. */
+  mainConversationByAgent: Record<string, string>;
   recentCwds: string[];
   defaultCwd: string;
 };
@@ -44,6 +46,8 @@ export type SettingsUpdate = {
   agentId?: string | null;
   /** Merge-in: agent id -> last-open conversation id. */
   lastConversationByAgent?: Record<string, string>;
+  /** Merge-in: agent id -> the conversation treated as its main chat. */
+  mainConversationByAgent?: Record<string, string>;
 };
 
 export type GeneralSettings = {

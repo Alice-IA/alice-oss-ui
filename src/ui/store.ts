@@ -205,6 +205,8 @@ type AppState = {
   /** The spawn's OAuth device-flow state (remote-env mode sign-in). */
   /** Pinned conversation ids — sorted first in the sidebar. */
   pinnedConversations: string[];
+  /** The conversation treated as this agent's main chat, or null if unset. */
+  mainConversationId: string | null;
   /** conversationId -> last-seen updatedAt; newer rows render unread. */
   readCursors: Record<string, number>;
   /** Per-agent read floor (ms) — when the agent's visible list has no
@@ -440,6 +442,7 @@ type AppState = {
   refreshRemoteHandover: () => void;
   refreshPinnedConversations: () => void;
   togglePinnedConversation: (conversationId: string) => void;
+  setMainConversation: (conversationId: string) => void;
   markConversationRead: (conversationId: string, updatedAt: number) => void;
   advanceReadState: (conversationId: string, seenAt: number) => void;
   noteConversationAgent: (conversationId: string, agentId: string) => void;
@@ -491,6 +494,7 @@ const CLEARED = {
   envCwdOverrides: {},
   remoteHandover: { phase: "stable" },
   pinnedConversations: [],
+  mainConversationId: null,
   readCursors: {},
   agentReadFloors: {},
   conversationAgentIndex: {},
@@ -890,7 +894,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       // Restore the agent's last-open conversation (not a forced new chat).
       try {
-        const stored = (await api.getSettings()).lastConversationByAgent?.[agentId];
+        const settings = await api.getSettings();
+        if (get().agentId === agentId) {
+          set({ mainConversationId: settings.mainConversationByAgent?.[agentId] ?? null });
+        }
+        const stored = settings.lastConversationByAgent?.[agentId];
         if (stored && get().agentId === agentId) {
           set({ activeId: stored });
           // Restoring opens it — mark seen at restore time (Uncia conditional:
@@ -2419,6 +2427,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     void window.bridge.getPinnedConversations().then((pins) => {
       set({ pinnedConversations: pins });
     });
+  },
+
+  setMainConversation: (conversationId) => {
+    const agentId = get().agentId;
+    if (!agentId) return;
+    set({ mainConversationId: conversationId });
+    void window.bridge
+      .updateSettings({ mainConversationByAgent: { [agentId]: conversationId } })
+      .then((settings) => set({ settings }))
+      .catch(() => undefined);
   },
 
   refreshRemoteHandover: () => {

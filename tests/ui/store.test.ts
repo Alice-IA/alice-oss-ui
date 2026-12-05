@@ -21,6 +21,7 @@ const settings: AppSettings = {
   hasComposioApiKey: false,
   permissionMode: "standard",
   agentId: "agent-2", lastConversationByAgent: {},
+    mainConversationByAgent: {},
   recentCwds: ["/recent"],
   defaultCwd: "/home",
 };

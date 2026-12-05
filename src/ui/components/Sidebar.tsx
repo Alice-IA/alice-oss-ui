@@ -19,8 +19,8 @@ import {
   PlusIcon,
   SendIcon,
   SettingsIcon,
+  SkillsIcon,
   Spinner,
-  StarIcon,
 } from "./icons";
 
 const isMac = window.bridge.platform === "darwin";
@@ -120,21 +120,27 @@ function AgentSwitcher() {
   );
 }
 
-/** Stable empty â€” a fresh [] per snapshot re-renders forever (lesson #625). */
+/** Stable empty — a fresh [] per snapshot re-renders forever (lesson #625). */
 const NO_MONITORS: Array<{ id: string; name: string; status?: string }> = [];
+
 
 function ConversationItem({
   conversation,
   now,
   pinned,
+  hideTime,
   onTogglePin,
+  onSetMain,
   onRename,
   onResume,
 }: {
   conversation: ConversationSummary;
   now: number;
   pinned: boolean;
+  /** Main chat has no updatedAt of its own — show the title without a clock. */
+  hideTime?: boolean;
   onTogglePin: (conversation: ConversationSummary) => void;
+  onSetMain: (conversation: ConversationSummary) => void;
   onRename: (conversation: ConversationSummary) => void;
   onResume: (conversation: ConversationSummary) => void;
 }) {
@@ -165,7 +171,7 @@ function ConversationItem({
               title={monitorSchedules.map((s) => s.name).join(", ")}
               className="ml-1.5 inline-flex items-center rounded-full border border-accent/40 px-1.5 py-0.5 text-[10px] font-medium text-accent align-middle"
             >
-              â— {monitorSchedules.length}
+              ● {monitorSchedules.length}
             </span>
           )}
         </span>
@@ -175,7 +181,7 @@ function ConversationItem({
           ) : (
             <Spinner className="h-3.5 w-3.5 shrink-0 text-muted" />
           )
-        ) : (
+        ) : hideTime ? null : (
           <span className="shrink-0 text-xs text-muted-light group-hover:hidden">
             {relativeTime(conversation.updatedAt, now)}
           </span>
@@ -190,12 +196,19 @@ function ConversationItem({
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>
           <DropdownMenu.Content className={menuContent} align="start" sideOffset={6}>
-            <DropdownMenu.Item
-              className={menuItem}
-              onSelect={() => onTogglePin(conversation)}
-            >
-              {pinned ? "Unpin" : "Pin to top"}
-            </DropdownMenu.Item>
+            {hideTime ? null : (
+              <>
+                <DropdownMenu.Item
+                  className={menuItem}
+                  onSelect={() => onTogglePin(conversation)}
+                >
+                  {pinned ? "Unpin" : "Pin to top"}
+                </DropdownMenu.Item>
+                <DropdownMenu.Item className={menuItem} onSelect={() => onSetMain(conversation)}>
+                  Set as main chat
+                </DropdownMenu.Item>
+              </>
+            )}
             <DropdownMenu.Item className={menuItem} onSelect={() => onRename(conversation)}>
               Rename
             </DropdownMenu.Item>
@@ -227,7 +240,7 @@ function connectionStatus(connection: ConnectionState | null): {
   detail: string;
 } {
   if (!connection || connection.status === "connecting") {
-    return { dotClass: "bg-muted-light animate-pulse", detail: "Connectingâ€¦" };
+    return { dotClass: "bg-muted-light animate-pulse", detail: "Connecting…" };
   }
   if (connection.status === "ready") {
     return { dotClass: "bg-success", detail: connection.detail };
@@ -327,9 +340,11 @@ function ResumeDialog({
 export function Sidebar() {
   const rawConversations = useAppStore((state) => state.conversations);
   const pinnedConversations = useAppStore((state) => state.pinnedConversations);
+  const mainConversationId = useAppStore((state) => state.mainConversationId);
   const readCursors = useAppStore((state) => state.readCursors);
   const markAllRead = useAppStore((state) => state.markAllRead);
   const togglePinnedConversation = useAppStore((state) => state.togglePinnedConversation);
+  const setMainConversation = useAppStore((state) => state.setMainConversation);
   const conversations = [...rawConversations].sort((a, b) => {
     const pa = pinnedConversations.includes(a.id) ? 0 : 1;
     const pb = pinnedConversations.includes(b.id) ? 0 : 1;
@@ -395,6 +410,29 @@ export function Sidebar() {
     return true;
   });
 
+  // Pinned rows live in their own section so the CHATS list below stays a
+  // chronological feed. Main chat is always first there.
+  const pinnedVisible = visibleConversations.filter((conversation) =>
+    pinnedConversations.includes(conversation.id) && conversation.id !== mainConversationId,
+  );
+  const unpinnedVisible = visibleConversations.filter(
+    (conversation) =>
+      !pinnedConversations.includes(conversation.id) && conversation.id !== mainConversationId,
+  );
+  const mainChat: ConversationSummary = {
+    id: mainConversationId ?? "",
+    agentId: agentId ?? "",
+    title: "Main chat",
+    updatedAt: 0,
+    model: null,
+    cwd: null,
+  };
+  // Main chat is pinned by definition, so it shows under both filters and only
+  // hides when there is no designated conversation or the search rules it out.
+  const showMainChat =
+    Boolean(mainConversationId) &&
+    (!query.trim() || "main chat".includes(query.trim().toLowerCase()));
+
   const navRowBase =
     "mt-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm transition-colors";
   const navRowDisabled = `${navRowBase} text-ink-800 opacity-50 cursor-not-allowed`;
@@ -419,7 +457,7 @@ export function Sidebar() {
         >
           <PlusIcon className="h-4 w-4 shrink-0" />
           New chat
-          <kbd className="ml-auto font-sans text-xs text-muted-light">{isMac ? "âŒ˜N" : "Ctrl+N"}</kbd>
+          <kbd className="ml-auto font-sans text-xs text-muted-light">{isMac ? "⌘N" : "Ctrl+N"}</kbd>
         </button>
         <button
           type="button"
@@ -438,7 +476,7 @@ export function Sidebar() {
           aria-pressed={skillsOpen}
           className={`${navRowBase} disabled:cursor-not-allowed disabled:opacity-50 ${skillsOpen ? "bg-accent-subtle font-medium text-ink-900" : "text-ink-800 hover:bg-ink-900/5"}`}
         >
-          <StarIcon className="h-4 w-4 shrink-0" />
+          <SkillsIcon className="h-4 w-4 shrink-0" />
           Skills
         </button>
         <button
@@ -525,7 +563,7 @@ export function Sidebar() {
         <input
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search chatsâ€¦"
+          placeholder="Search chats…"
           className="h-[30px] w-full rounded-xl border border-border bg-surface-secondary px-3 py-1.5 text-xs leading-4 text-ink-900 placeholder:text-muted focus:border-border-hover focus:outline-none"
         />
         <div className="mt-2 flex items-center gap-1.5">
@@ -567,33 +605,69 @@ export function Sidebar() {
           <HistoryIcon className="h-3.5 w-3.5 shrink-0" />
           Archive several...
         </button>
+        {showMainChat || pinnedVisible.length > 0 ? (
+          <>
+            <div className="mt-3 pl-2.5 text-[11px] font-medium uppercase tracking-wider text-muted">
+              Pinned
+            </div>
+            <div className="mt-1 flex flex-col gap-0.5">
+              {showMainChat && (
+                <ConversationItem
+                  key={mainConversationId ?? "main"}
+                  conversation={mainChat}
+                  now={now}
+                  pinned
+                  hideTime
+                  onTogglePin={() => undefined}
+                  onSetMain={() => undefined}
+                  onRename={setRenaming}
+                  onResume={setResuming}
+                />
+              )}
+              {pinnedVisible.map((conversation) => (
+                <ConversationItem
+                  key={conversation.id}
+                  conversation={conversation}
+                  now={now}
+                  pinned
+                  onTogglePin={(item) => togglePinnedConversation(item.id)}
+                  onSetMain={(item) => setMainConversation(item.id)}
+                  onRename={setRenaming}
+                  onResume={setResuming}
+                />
+              ))}
+            </div>
+          </>
+        ) : null}
+
         <div className="mt-3 pl-2.5 text-[11px] font-medium uppercase tracking-wider text-muted">
           CHATS
         </div>
 
-        {agentId && conversationsLoaded && visibleConversations.length === 0 && query.trim() && (
+        {agentId && conversationsLoaded && unpinnedVisible.length === 0 && query.trim() && (
           <p className="px-2.5 py-3 text-xs text-muted">No chats match "{query.trim()}".</p>
         )}
-        {agentId && conversationsLoaded && visibleConversations.length === 0 && !query.trim() && filter === "starred" && conversations.length > 0 && (
+        {agentId && conversationsLoaded && unpinnedVisible.length === 0 && !query.trim() && filter === "starred" && conversations.length > 0 && pinnedVisible.length === 0 && (
           <p className="px-2.5 py-3 text-xs text-muted">No starred chats yet.</p>
         )}
         {agentId && conversationsLoading && (
-          <p className="px-2.5 py-3 text-xs text-muted">Loading chatsâ€¦</p>
+          <p className="px-2.5 py-3 text-xs text-muted">Loading chats…</p>
         )}
         {agentId && conversationsRefreshing && conversations.length > 0 && (
-          <p className="px-2.5 py-1.5 text-xs text-muted">Loading remaining chatsâ€¦</p>
+          <p className="px-2.5 py-1.5 text-xs text-muted">Loading remaining chats…</p>
         )}
         {agentId && !conversationsLoading && conversationsLoaded && conversations.length === 0 && !query.trim() && (
           <p className="px-2.5 py-3 text-xs text-muted">No chats yet.</p>
         )}
         <div className="flex flex-col gap-0.5">
-          {visibleConversations.map((conversation) => (
+          {unpinnedVisible.map((conversation) => (
             <ConversationItem
               key={conversation.id}
               conversation={conversation}
               now={now}
-              pinned={pinnedConversations.includes(conversation.id)}
+              pinned={false}
               onTogglePin={(item) => togglePinnedConversation(item.id)}
+              onSetMain={(item) => setMainConversation(item.id)}
               onRename={setRenaming}
               onResume={setResuming}
             />
