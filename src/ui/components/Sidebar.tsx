@@ -5,6 +5,8 @@ import { modelLabel, relativeTime } from "../lib/format";
 import { useAppStore } from "../store";
 import type { ConnectionState, ConversationSummary } from "../types";
 import { AgentAvatar } from "./AgentAvatar";
+import { IconPickerDialog } from "./IconPickerDialog";
+import { ConversationIcon } from "./ConversationIcon";
 import {
   CalendarIcon,
   CheckIcon,
@@ -128,19 +130,18 @@ function ConversationItem({
   conversation,
   now,
   pinned,
-  hideTime,
+  icon,
   onTogglePin,
-  onSetMain,
+  onPickIcon,
   onRename,
   onResume,
 }: {
   conversation: ConversationSummary;
   now: number;
   pinned: boolean;
-  /** Main chat has no updatedAt of its own — show the title without a clock. */
-  hideTime?: boolean;
+  icon: string | undefined;
   onTogglePin: (conversation: ConversationSummary) => void;
-  onSetMain: (conversation: ConversationSummary) => void;
+  onPickIcon: (conversation: ConversationSummary) => void;
   onRename: (conversation: ConversationSummary) => void;
   onResume: (conversation: ConversationSummary) => void;
 }) {
@@ -154,6 +155,7 @@ function ConversationItem({
   const waiting = useAppStore((state) => (state.chats[conversation.id]?.approvals.length ?? 0) > 0);
   const openChat = useAppStore((state) => state.openChat);
   const archiveConversation = useAppStore((state) => state.archiveConversation);
+  const isMain = Boolean(conversation.isDefault);
 
   return (
     <div
@@ -164,7 +166,10 @@ function ConversationItem({
         onClick={() => openChat(conversation.id)}
         className="flex min-w-0 flex-1 items-center gap-2 p-2.5 text-left outline-none"
       >
-        <span className={`min-w-0 flex-1 truncate text-sm ${active ? "text-ink-900" : "text-ink-800"}`}>
+        <ConversationIcon value={icon} className="h-3.5 w-3.5 shrink-0 text-muted" />
+        <span
+          className={`min-w-0 flex-1 truncate text-sm ${active ? "text-ink-900" : "text-ink-800"} ${isMain ? "font-semibold" : ""}`}
+        >
           {conversation.title || "New chat"}
           {monitorSchedules.length > 0 && (
             <span
@@ -181,7 +186,7 @@ function ConversationItem({
           ) : (
             <Spinner className="h-3.5 w-3.5 shrink-0 text-muted" />
           )
-        ) : hideTime ? null : (
+        ) : (
           <span className="shrink-0 text-xs text-muted-light group-hover:hidden">
             {relativeTime(conversation.updatedAt, now)}
           </span>
@@ -196,32 +201,31 @@ function ConversationItem({
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>
           <DropdownMenu.Content className={menuContent} align="start" sideOffset={6}>
-            {hideTime ? null : (
-              <>
-                <DropdownMenu.Item
-                  className={menuItem}
-                  onSelect={() => onTogglePin(conversation)}
-                >
-                  {pinned ? "Unpin" : "Pin to top"}
-                </DropdownMenu.Item>
-                <DropdownMenu.Item className={menuItem} onSelect={() => onSetMain(conversation)}>
-                  Set as main chat
-                </DropdownMenu.Item>
-              </>
-            )}
-            <DropdownMenu.Item className={menuItem} onSelect={() => onRename(conversation)}>
-              Rename
+            <DropdownMenu.Item className={menuItem} onSelect={() => onTogglePin(conversation)}>
+              {pinned ? "Unpin" : "Pin to top"}
             </DropdownMenu.Item>
+            <DropdownMenu.Item className={menuItem} onSelect={() => onPickIcon(conversation)}>
+              Change icon
+            </DropdownMenu.Item>
+            {isMain ? null : (
+              <DropdownMenu.Item className={menuItem} onSelect={() => onRename(conversation)}>
+                Rename
+              </DropdownMenu.Item>
+            )}
             <DropdownMenu.Item className={menuItem} onSelect={() => onResume(conversation)}>
               Resume in Letta Code
             </DropdownMenu.Item>
-            <DropdownMenu.Separator className="my-1 h-px bg-border" />
-            <DropdownMenu.Item
-              className={`${menuItem} text-error`}
-              onSelect={() => void archiveConversation(conversation.id)}
-            >
-              Archive
-            </DropdownMenu.Item>
+            {isMain ? null : (
+              <>
+                <DropdownMenu.Separator className="my-1 h-px bg-border" />
+                <DropdownMenu.Item
+                  className={`${menuItem} text-error`}
+                  onSelect={() => void archiveConversation(conversation.id)}
+                >
+                  Archive
+                </DropdownMenu.Item>
+              </>
+            )}
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
@@ -306,7 +310,11 @@ function ResumeDialog({
   onClose: () => void;
 }) {
   const [copied, setCopied] = useState(false);
-  const command = `letta --conv ${conversation.id}`;
+  // Main chat is the agent's default thread: it is addressed by agent, not by a
+  // conversation id.
+  const command = conversation.isDefault
+    ? `letta --agent ${conversation.agentId}`
+    : `letta --conv ${conversation.id}`;
 
   return (
     <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
@@ -340,11 +348,11 @@ function ResumeDialog({
 export function Sidebar() {
   const rawConversations = useAppStore((state) => state.conversations);
   const pinnedConversations = useAppStore((state) => state.pinnedConversations);
-  const mainConversationId = useAppStore((state) => state.mainConversationId);
+  const conversationIcons = useAppStore((state) => state.conversationIcons);
+  const setConversationIcon = useAppStore((state) => state.setConversationIcon);
   const readCursors = useAppStore((state) => state.readCursors);
   const markAllRead = useAppStore((state) => state.markAllRead);
   const togglePinnedConversation = useAppStore((state) => state.togglePinnedConversation);
-  const setMainConversation = useAppStore((state) => state.setMainConversation);
   const conversations = [...rawConversations].sort((a, b) => {
     const pa = pinnedConversations.includes(a.id) ? 0 : 1;
     const pb = pinnedConversations.includes(b.id) ? 0 : 1;
@@ -371,6 +379,7 @@ export function Sidebar() {
   const inChat = useAppStore((state) => state.view === "chat");
   const [renaming, setRenaming] = useState<ConversationSummary | null>(null);
   const [resuming, setResuming] = useState<ConversationSummary | null>(null);
+  const [pickingIcon, setPickingIcon] = useState<ConversationSummary | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [moreOpen, setMoreOpen] = useState<boolean>(() => {
     try {
@@ -410,28 +419,15 @@ export function Sidebar() {
     return true;
   });
 
-  // Pinned rows live in their own section so the CHATS list below stays a
-  // chronological feed. Main chat is always first there.
+  // Pinned rows live in their own section so CHATS below stays a chronological
+  // feed. The section only exists once something is pinned — an empty Pinned
+  // header above a full CHATS list is noise.
   const pinnedVisible = visibleConversations.filter((conversation) =>
-    pinnedConversations.includes(conversation.id) && conversation.id !== mainConversationId,
+    pinnedConversations.includes(conversation.id),
   );
   const unpinnedVisible = visibleConversations.filter(
-    (conversation) =>
-      !pinnedConversations.includes(conversation.id) && conversation.id !== mainConversationId,
+    (conversation) => !pinnedConversations.includes(conversation.id),
   );
-  const mainChat: ConversationSummary = {
-    id: mainConversationId ?? "",
-    agentId: agentId ?? "",
-    title: "Main chat",
-    updatedAt: 0,
-    model: null,
-    cwd: null,
-  };
-  // Main chat is pinned by definition, so it shows under both filters and only
-  // hides when there is no designated conversation or the search rules it out.
-  const showMainChat =
-    Boolean(mainConversationId) &&
-    (!query.trim() || "main chat".includes(query.trim().toLowerCase()));
 
   const navRowBase =
     "mt-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm transition-colors";
@@ -605,33 +601,21 @@ export function Sidebar() {
           <HistoryIcon className="h-3.5 w-3.5 shrink-0" />
           Archive several...
         </button>
-        {showMainChat || pinnedVisible.length > 0 ? (
+        {pinnedVisible.length > 0 ? (
           <>
             <div className="mt-3 pl-2.5 text-[11px] font-medium uppercase tracking-wider text-muted">
               Pinned
             </div>
             <div className="mt-1 flex flex-col gap-0.5">
-              {showMainChat && (
-                <ConversationItem
-                  key={mainConversationId ?? "main"}
-                  conversation={mainChat}
-                  now={now}
-                  pinned
-                  hideTime
-                  onTogglePin={() => undefined}
-                  onSetMain={() => undefined}
-                  onRename={setRenaming}
-                  onResume={setResuming}
-                />
-              )}
               {pinnedVisible.map((conversation) => (
                 <ConversationItem
                   key={conversation.id}
                   conversation={conversation}
                   now={now}
                   pinned
+                  icon={conversationIcons[conversation.id]}
                   onTogglePin={(item) => togglePinnedConversation(item.id)}
-                  onSetMain={(item) => setMainConversation(item.id)}
+                  onPickIcon={setPickingIcon}
                   onRename={setRenaming}
                   onResume={setResuming}
                 />
@@ -666,8 +650,9 @@ export function Sidebar() {
               conversation={conversation}
               now={now}
               pinned={false}
+              icon={conversationIcons[conversation.id]}
               onTogglePin={(item) => togglePinnedConversation(item.id)}
-              onSetMain={(item) => setMainConversation(item.id)}
+              onPickIcon={setPickingIcon}
               onRename={setRenaming}
               onResume={setResuming}
             />
@@ -689,6 +674,14 @@ export function Sidebar() {
 
       {renaming && <RenameDialog conversation={renaming} onClose={() => setRenaming(null)} />}
       {resuming && <ResumeDialog conversation={resuming} onClose={() => setResuming(null)} />}
+      {pickingIcon && (
+        <IconPickerDialog
+          conversation={pickingIcon}
+          value={conversationIcons[pickingIcon.id]}
+          onPick={(icon) => setConversationIcon(pickingIcon.id, icon)}
+          onClose={() => setPickingIcon(null)}
+        />
+      )}
     </aside>
   );
 }

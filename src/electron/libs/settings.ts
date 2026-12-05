@@ -45,12 +45,8 @@ export type StoredSettings = {
   recentCwds?: string[];
   /** Pinned conversation ids — sorted to the top of the sidebar. */
   pinnedConversations?: string[];
-  /**
-   * Agent id -> the conversation treated as its main chat. Letta Cloud has no
-   * "default conversation" field and the primary conversation is excluded from
-   * `conversations.list`, so the app has to remember which one it is.
-   */
-  mainConversationByAgent?: Record<string, string>;
+  /** conversationId -> custom icon identifier ("icon:<name>") or emoji string. */
+  conversationIcons?: Record<string, string>;
   /** Rail order for agents (ids); agents missing from the list append in API order. */
   agentOrder?: string[];
   /** Agents pinned to the top of the rail. */
@@ -306,7 +302,6 @@ export function getSettings(): AppSettings {
     permissionMode: stored.permissionMode ?? "standard",
     agentId: stored.agentIds?.[config.backend] ?? null,
     lastConversationByAgent: stored.lastConversationByAgent ?? {},
-    mainConversationByAgent: stored.mainConversationByAgent ?? {},
     recentCwds: stored.recentCwds ?? [],
     defaultCwd: homedir(),
   };
@@ -338,12 +333,6 @@ export function updateSettings(update: SettingsUpdate): { connectionChanged: boo
     next.lastConversationByAgent = {
       ...next.lastConversationByAgent,
       ...(update as { lastConversationByAgent: Record<string, string> }).lastConversationByAgent,
-    };
-  }
-  if ((update as { mainConversationByAgent?: Record<string, string> }).mainConversationByAgent) {
-    next.mainConversationByAgent = {
-      ...next.mainConversationByAgent,
-      ...(update as { mainConversationByAgent: Record<string, string> }).mainConversationByAgent,
     };
   }
   save(next);

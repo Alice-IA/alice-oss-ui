@@ -21,7 +21,6 @@ const settings: AppSettings = {
   hasComposioApiKey: false,
   permissionMode: "standard",
   agentId: "agent-2", lastConversationByAgent: {},
-    mainConversationByAgent: {},
   recentCwds: ["/recent"],
   defaultCwd: "/home",
 };
@@ -126,6 +125,8 @@ function createBridge() {
     openRemoteAuthUrl: vi.fn(),
     getPinnedConversations: vi.fn().mockResolvedValue([]),
     togglePinnedConversation: vi.fn().mockResolvedValue([]),
+    getConversationIcons: vi.fn().mockResolvedValue({}),
+    setConversationIcon: vi.fn().mockResolvedValue({}),
     selectImages: vi.fn().mockResolvedValue({ attachments: [], skipped: [] }),
     getReadCursors: vi.fn().mockResolvedValue({}),
     markConversationRead: vi.fn().mockResolvedValue({}),

@@ -28,8 +28,6 @@ export type AppSettings = {
   agentId: string | null;
   /** Agent id -> last-open conversation id. */
   lastConversationByAgent: Record<string, string>;
-  /** Agent id -> the conversation treated as its main chat. */
-  mainConversationByAgent: Record<string, string>;
   recentCwds: string[];
   defaultCwd: string;
 };
@@ -46,8 +44,6 @@ export type SettingsUpdate = {
   agentId?: string | null;
   /** Merge-in: agent id -> last-open conversation id. */
   lastConversationByAgent?: Record<string, string>;
-  /** Merge-in: agent id -> the conversation treated as its main chat. */
-  mainConversationByAgent?: Record<string, string>;
 };
 
 export type GeneralSettings = {
@@ -333,6 +329,8 @@ export type ConversationSummary = {
   model: string | null;
   cwd: string | null;
   archived?: boolean;
+  /** True for the agent's default conversation ("Main chat"), keyed by agentId. */
+  isDefault?: boolean;
 };
 
 export type ChatAttachment = {
@@ -613,6 +611,8 @@ export type AppRequests = {
   }>;
   getPinnedConversations(): string[];
   togglePinnedConversation(input: { conversationId: string }): string[];
+  getConversationIcons(): Record<string, string>;
+  setConversationIcon(input: { conversationId: string; icon: string | null }): Record<string, string>;
   getReadCursors(): Record<string, number>;
   markConversationRead(input: { conversationId: string; updatedAt: number }): Record<string, number>;
   markAllConversationsRead(input: {

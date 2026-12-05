@@ -4,6 +4,7 @@ import { EMPTY_CHAT, NEW_CHAT, selectCwd, useAppStore } from "../store";
 import type { ChatRow } from "../types";
 import { ApprovalPanel } from "./ApprovalPanel";
 import { Composer } from "./Composer";
+import { ConversationIcon } from "./ConversationIcon";
 import { TranscriptRow } from "./Transcript";
 import { ArrowDownIcon, Spinner } from "./icons";
 
@@ -111,6 +112,9 @@ export function ChatView() {
   const title = useAppStore(
     (state) => state.conversations.find((item) => item.id === activeId)?.title,
   );
+  const iconValue = useAppStore((state) =>
+    activeId ? state.conversationIcons[activeId] : undefined,
+  );
   const ready = useAppStore(
     (state) => state.connection?.status === "ready" && state.agentId !== null,
   );
@@ -203,8 +207,13 @@ export function ChatView() {
   return (
     <main className="relative z-10 flex min-w-0 flex-1 flex-col overflow-hidden">
       <header className="app-drag flex h-12 shrink-0 items-center justify-center border-b border-border px-6">
-        <span className="truncate text-sm font-medium text-ink-700">
-          {activeId ? title || "New chat" : "New chat"}
+        <span className="flex min-w-0 items-center gap-2">
+          {activeId ? (
+            <ConversationIcon value={iconValue} className="h-3.5 w-3.5 shrink-0 text-muted" />
+          ) : null}
+          <span className="truncate text-sm font-medium text-ink-700">
+            {activeId ? title || "New chat" : "New chat"}
+          </span>
         </span>
       </header>
 

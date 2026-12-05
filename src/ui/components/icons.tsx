@@ -130,6 +130,44 @@ export const SkillsIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** Conversation icon set — line art, themeable, one weight with the rest. */
+export const CodeIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="m9 8-4 4 4 4" />
+    <path d="m15 8 4 4-4 4" />
+  </Icon>
+);
+
+export const LightbulbIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M9.5 18h5" />
+    <path d="M10 21h4" />
+    <path d="M12 3a6 6 0 0 0-3.5 10.9c.4.3.5.7.5 1.1h6c0-.4.1-.8.5-1.1A6 6 0 0 0 12 3Z" />
+  </Icon>
+);
+
+export const SparkIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21" />
+    <path d="M12 8.2 13.6 12 12 15.8 10.4 12Z" />
+  </Icon>
+);
+
+export const HeartIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M12 20s-7-4.4-7-9a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 4.6-7 9-7 9Z" />
+  </Icon>
+);
+
+export const UsersIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <circle cx="9" cy="8" r="3" />
+    <path d="M3.5 19a5.5 5.5 0 0 1 11 0" />
+    <path d="M16 5.6a3 3 0 0 1 0 5.8" />
+    <path d="M17.5 14.2A5.5 5.5 0 0 1 20.5 19" />
+  </Icon>
+);
+
 export const FileIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" />

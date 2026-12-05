@@ -40,6 +40,8 @@ const METHODS = [
   "selectImages",
   "getPinnedConversations",
   "togglePinnedConversation",
+  "getConversationIcons",
+  "setConversationIcon",
   "getReadCursors",
   "markConversationRead",
   "markAllConversationsRead",

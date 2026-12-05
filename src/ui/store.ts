@@ -205,8 +205,8 @@ type AppState = {
   /** The spawn's OAuth device-flow state (remote-env mode sign-in). */
   /** Pinned conversation ids — sorted first in the sidebar. */
   pinnedConversations: string[];
-  /** The conversation treated as this agent's main chat, or null if unset. */
-  mainConversationId: string | null;
+  /** conversationId -> custom icon ("icon:<name>") or an emoji character. */
+  conversationIcons: Record<string, string>;
   /** conversationId -> last-seen updatedAt; newer rows render unread. */
   readCursors: Record<string, number>;
   /** Per-agent read floor (ms) — when the agent's visible list has no
@@ -442,7 +442,8 @@ type AppState = {
   refreshRemoteHandover: () => void;
   refreshPinnedConversations: () => void;
   togglePinnedConversation: (conversationId: string) => void;
-  setMainConversation: (conversationId: string) => void;
+  refreshConversationIcons: () => void;
+  setConversationIcon: (conversationId: string, icon: string | null) => void;
   markConversationRead: (conversationId: string, updatedAt: number) => void;
   advanceReadState: (conversationId: string, seenAt: number) => void;
   noteConversationAgent: (conversationId: string, agentId: string) => void;
@@ -494,7 +495,7 @@ const CLEARED = {
   envCwdOverrides: {},
   remoteHandover: { phase: "stable" },
   pinnedConversations: [],
-  mainConversationId: null,
+  conversationIcons: {},
   readCursors: {},
   agentReadFloors: {},
   conversationAgentIndex: {},
@@ -827,6 +828,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       void get().refreshModels();
       void get().refreshExecutionMode();
       get().refreshPinnedConversations();
+      get().refreshConversationIcons();
       get().hydrateEnvOverrides();
       void window.bridge.getReadCursors().then((cursors) => set({ readCursors: cursors }));
       get().refreshRemoteAdoption();
@@ -895,17 +897,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       // Restore the agent's last-open conversation (not a forced new chat).
       try {
         const settings = await api.getSettings();
-        if (get().agentId === agentId) {
-          // Fall back to the conversation the app reopens when there is no
-          // explicit main chat yet. A settings file can lose an optional key —
-          // that must not empty the Pinned section.
-          set({
-            mainConversationId:
-              settings.mainConversationByAgent?.[agentId] ??
-              settings.lastConversationByAgent?.[agentId] ??
-              null,
-          });
-        }
         const stored = settings.lastConversationByAgent?.[agentId];
         if (stored && get().agentId === agentId) {
           set({ activeId: stored });
@@ -2437,13 +2428,24 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
   },
 
-  setMainConversation: (conversationId) => {
-    const agentId = get().agentId;
-    if (!agentId) return;
-    set({ mainConversationId: conversationId });
+  refreshConversationIcons: () => {
+    void window.bridge.getConversationIcons().then((icons) => {
+      set({ conversationIcons: icons });
+    });
+  },
+
+  setConversationIcon: (conversationId, icon) => {
+    // Optimistic: the picker closes on a local write, not on the round trip.
+    const trimmed = icon?.trim() ?? "";
+    set((state) => {
+      const next = { ...state.conversationIcons };
+      if (trimmed) next[conversationId] = trimmed;
+      else delete next[conversationId];
+      return { conversationIcons: next };
+    });
     void window.bridge
-      .updateSettings({ mainConversationByAgent: { [agentId]: conversationId } })
-      .then((settings) => set({ settings }))
+      .setConversationIcon({ conversationId, icon: trimmed || null })
+      .then((icons) => set({ conversationIcons: icons }))
       .catch(() => undefined);
   },
 

@@ -114,7 +114,10 @@ describe("archived conversations in runtime", () => {
     });
 
     const active = await runtime.listConversations("agent-1");
-    expect(active.map((c) => c.id)).toEqual(["conv-active"]);
+    // Main chat is the agent's default thread and always leads the list.
+    expect(active.map((c) => c.id)).toEqual(["agent-1", "conv-active"]);
+    expect(active[0]).toMatchObject({ title: "Main chat", isDefault: true });
+    expect(active[1].isDefault).toBeUndefined();
   });
 
   it("restores a conversation by setting archived: false", async () => {

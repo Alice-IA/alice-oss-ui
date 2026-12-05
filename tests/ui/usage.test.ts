@@ -81,6 +81,8 @@ function createMinimalBridge() {
     openRemoteAuthUrl: vi.fn(),
     getPinnedConversations: vi.fn(),
     togglePinnedConversation: vi.fn(),
+    getConversationIcons: vi.fn().mockResolvedValue({}),
+    setConversationIcon: vi.fn().mockResolvedValue({}),
     selectImages: vi.fn(),
     getReadCursors: vi.fn(),
     markConversationRead: vi.fn().mockResolvedValue({}),

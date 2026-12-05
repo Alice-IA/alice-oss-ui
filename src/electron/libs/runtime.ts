@@ -578,6 +578,53 @@ function timestamp(value: unknown): number {
   return Number.isNaN(parsed) ? 0 : parsed;
 }
 
+/**
+ * Whether `conversationId` identifies an agent's default ("Main chat") thread.
+ *
+ * In Letta, the default conversation has wire id `"default"` scoped to an agent.
+ * The Agent SDK addresses it by passing the agent's id (`agent-...`) to
+ * `conversations.listMessages(agentId)` and `resumeSession(agentId)`.
+ */
+export function isDefaultConversationId(
+  conversationId: string,
+  agentId?: string | null,
+): boolean {
+  if (conversationId === "default") return true;
+  if (agentId && conversationId === agentId) return true;
+  return (
+    !conversationId.startsWith("conv-") &&
+    !conversationId.startsWith("local-conv-") &&
+    conversationId.startsWith("agent-")
+  );
+}
+
+/** Build the ConversationSummary for an agent's default ("Main chat") thread. */
+export async function buildMainChatSummary(
+  sdk: { conversations: Pick<Awaited<ReturnType<typeof ensureClient>>["conversations"], "listMessages"> },
+  agentId: string,
+): Promise<ConversationSummary> {
+  let updatedAt = conversations.get(agentId)?.updatedAt ?? 0;
+  try {
+    const page = await sdk.conversations.listMessages(agentId, { limit: 1, order: "desc" });
+    const latest = page.messages[0] as { date?: unknown } | undefined;
+    const latestAt = timestamp(latest?.date);
+    if (latestAt > 0) updatedAt = latestAt;
+  } catch {
+    // Keep any cached timestamp or 0 if the default thread cannot be probed yet.
+  }
+  const summary: ConversationSummary = {
+    id: agentId,
+    agentId,
+    title: "Main chat",
+    updatedAt,
+    model: conversations.get(agentId)?.model ?? null,
+    cwd: getConversationCwd(agentId),
+    isDefault: true,
+  };
+  conversations.set(agentId, summary);
+  return summary;
+}
+
 function toConversationSummary(conversation: LettaConversation): ConversationSummary {
   const summary: ConversationSummary = {
     id: conversation.id,
@@ -738,7 +785,10 @@ export async function listConversationsFirstPage(
   // batch concurrently — verified rows in ~2s. The title filter alone let
   // named cron shells through; the probe alone was too slow; both = right.
   const sdk = await ensureClient();
-  const page = await sdk.conversations.list({ agentId, limit: 100 });
+  const [mainChat, page] = await Promise.all([
+    buildMainChatSummary(sdk, agentId),
+    sdk.conversations.list({ agentId, limit: 100 }),
+  ]);
   const titled = page.filter(
     (conversation) =>
       !conversation.archived &&
@@ -747,14 +797,21 @@ export async function listConversationsFirstPage(
   // Probe up to 2x pageSize candidates concurrently (10-wide) — enough
   // survive husks to fill the page.
   const kept = await probeRealConversations(sdk, titled.slice(0, pageSize * 2));
-  return kept
+  const named = kept
     .slice(0, pageSize)
     .map(toConversationSummary)
+    .filter((item) => item.id !== agentId)
     .sort((a, b) => b.updatedAt - a.updatedAt);
+  return [mainChat, ...named];
 }
 
 export async function listConversations(agentId: string): Promise<ConversationSummary[]> {
-  return listAndProjectConversations(agentId, (conversation) => !conversation.archived);
+  const sdk = await ensureClient();
+  const [mainChat, named] = await Promise.all([
+    buildMainChatSummary(sdk, agentId),
+    listAndProjectConversations(agentId, (conversation) => !conversation.archived),
+  ]);
+  return [mainChat, ...named.filter((item) => item.id !== agentId)];
 }
 
 export async function listArchivedConversations(agentId: string): Promise<ConversationSummary[]> {
@@ -765,6 +822,9 @@ export async function renameConversation(
   conversationId: string,
   title: string,
 ): Promise<ConversationSummary> {
+  if (isDefaultConversationId(conversationId)) {
+    throw new Error("Main chat cannot be renamed.");
+  }
   const sdk = await ensureClient();
   return toConversationSummary(
     await sdk.conversations.update(conversationId, { summary: title.trim() }),
@@ -772,6 +832,9 @@ export async function renameConversation(
 }
 
 export async function archiveConversation(conversationId: string): Promise<void> {
+  if (isDefaultConversationId(conversationId)) {
+    throw new Error("Main chat cannot be archived.");
+  }
   const sdk = await ensureClient();
   await stopTurn(conversationId);
   await sdk.conversations.update(conversationId, { archived: true });
@@ -939,29 +1002,45 @@ export async function sendMessage(input: SendMessageInput): Promise<Conversation
   const sdk = await ensureClient();
   const text = input.text.trim();
   if (!text) throw new Error("Message is empty.");
+  const targetConversationId =
+    input.conversationId && isDefaultConversationId(input.conversationId, input.agentId)
+      ? input.agentId
+      : input.conversationId;
   // Mid-run sends on the ACTIVE session queue server-side (the session
   // multiplexes); only a DIFFERENT stuck turn blocks. Matches the runtime
   // change the Angus client shipped (queue-while-running).
-  const active = input.conversationId ? turns.get(input.conversationId) : undefined;
+  const active = targetConversationId ? turns.get(targetConversationId) : undefined;
   if (active && active.finished) {
     throw new Error("This chat is finishing up. Try again in a moment.");
   }
   if (active && !active.finished) {
     await active.session.send(wireContent(text, input.attachments ?? []), { otid: input.otid });
-    const known = conversations.get(input.conversationId!);
+    const known = conversations.get(targetConversationId!);
     if (!known) throw new Error("Conversation is not loaded.");
     return known;
   }
 
   let conversation: ConversationSummary;
-  if (input.conversationId) {
-    conversation =
-      conversations.get(input.conversationId) ??
-      toConversationSummary(await sdk.conversations.retrieve(input.conversationId));
-    if (!conversation.title) {
-      conversation = toConversationSummary(
-        await sdk.conversations.update(conversation.id, { summary: titleFrom(text) }),
-      );
+  if (targetConversationId) {
+    if (isDefaultConversationId(targetConversationId, input.agentId)) {
+      conversation = conversations.get(input.agentId) ?? {
+        id: input.agentId,
+        agentId: input.agentId,
+        title: "Main chat",
+        updatedAt: Date.now(),
+        model: input.model ?? null,
+        cwd: input.cwd,
+        isDefault: true,
+      };
+    } else {
+      conversation =
+        conversations.get(targetConversationId) ??
+        toConversationSummary(await sdk.conversations.retrieve(targetConversationId));
+      if (!conversation.title) {
+        conversation = toConversationSummary(
+          await sdk.conversations.update(conversation.id, { summary: titleFrom(text) }),
+        );
+      }
     }
   } else {
     conversation = toConversationSummary(

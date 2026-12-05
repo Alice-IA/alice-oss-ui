@@ -264,6 +264,7 @@ const handlers: Handlers = {
   listRemoteDirectory: (input) => listRemoteDirectory(input.selector, input.path),
   clearBrowseCache: () => clearBrowseCache(),
   getPinnedConversations: () => load().pinnedConversations ?? [],
+  getConversationIcons: () => load().conversationIcons ?? {},
   getReadCursors: () => load().readCursors ?? {},
   getOsNotifications: () => getGeneralSettings().osNotifications,
   setOsNotifications: (input) => updateGeneralSettings({ osNotifications: input.enabled }).osNotifications,
@@ -342,6 +343,15 @@ const handlers: Handlers = {
     const next = [...pins];
     save({ ...stored, pinnedConversations: next });
     return next;
+  },
+  setConversationIcon: (input) => {
+    const stored = load();
+    const icons = { ...(stored.conversationIcons ?? {}) };
+    const trimmed = typeof input.icon === "string" ? input.icon.trim() : "";
+    if (trimmed) icons[input.conversationId] = trimmed;
+    else delete icons[input.conversationId];
+    save({ ...stored, conversationIcons: icons });
+    return icons;
   },
   getDefaultDirectory: (input) =>
     getDefaultDirectory(input.selector),
