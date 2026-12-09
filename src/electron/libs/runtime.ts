@@ -158,8 +158,24 @@ export function captureSystemInit(conversationId: string, message: unknown): boo
   return (message as { type?: unknown }).type === "system";
 }
 
-export function initRuntime(emitter: (event: AppEvent) => void): void {
+export function initRuntime(
+  emitter: (event: AppEvent) => void,
+  options?: { autoConnect?: boolean },
+): void {
   emit = emitter;
+  connection = { status: "connecting", backend: getConnectionConfig().backend };
+  if (options?.autoConnect) {
+    startRuntime();
+  }
+}
+
+/**
+ * Start connecting to the configured agent backend. Called only after an auth
+ * session has been verified so unauthenticated users never trigger backend
+ * connections on launch.
+ */
+export function startRuntime(): void {
+  if (client || connecting) return;
   connection = { status: "connecting", backend: getConnectionConfig().backend };
   void ensureClient().catch(() => {
     // The failure is already reflected in the connection state.

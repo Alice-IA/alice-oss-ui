@@ -2,6 +2,9 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import type { AppBridge, AppEvent, AppRequests, AppearancePreferences } from "./types.js" with { "resolution-mode": "import" };
 
 const METHODS = [
+  "checkAuthSession",
+  "authLogin",
+  "authLogout",
   "getSettings",
   "listComputers",
   "getConversationEnv",

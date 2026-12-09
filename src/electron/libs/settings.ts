@@ -87,6 +87,22 @@ export type StoredSettings = {
   backgroundPath?: string;
   backgroundBlur?: number;
   userPicturePath?: string;
+  /** Optional auth API base URL override (otherwise read from ALICE_AUTH_API_URL / ALICE_API_URL). */
+  authApiUrl?: string;
+  /** Encrypted auth access token (stored via safeStorage when available). */
+  authAccessToken?: string;
+  /** Signed-in user email. Only accessToken and email are persisted for auth. */
+  authEmail?: string;
+};
+
+export type StoredAuthSession = {
+  accessToken: string;
+  email: string;
+};
+
+export type AuthSessionSaveResult = {
+  persisted: boolean;
+  warning?: string;
 };
 
 export type ConnectionConfig = {
@@ -104,6 +120,12 @@ const MAX_CONVERSATION_CWDS = 500;
 
 let cache: StoredSettings | null = null;
 let migrationChecked = false;
+/**
+ * In-memory auth session override. When persisting to disk fails (e.g. read-only
+ * filesystem or disk full), the session stays active in memory for the current
+ * run instead of failing silently or dropping the user back to login.
+ */
+let memoryAuthSession: StoredAuthSession | null | undefined = undefined;
 
 const CONNECTION_KEY_PREFIX = "savedConnection.";
 
@@ -618,4 +640,73 @@ export function getAppearancePreferences(): AppearancePreferences {
     userPictureUrl: readAppearanceImageUrl(settings.userPicturePath),
     userName: null,
   };
+}
+
+/**
+ * Auth backend base URL, configured via settings.json (`authApiUrl`) or env
+ * (`ALICE_AUTH_API_URL` / `ALICE_API_URL`). Never hardcodes a host.
+ */
+export function getAuthApiUrl(): string {
+  const raw = load().authApiUrl?.trim() || env("ALICE_AUTH_API_URL") || env("ALICE_API_URL");
+  return raw.replace(/\/+$/, "");
+}
+
+export function getAuthSession(): StoredAuthSession | null {
+  if (memoryAuthSession !== undefined) {
+    return memoryAuthSession;
+  }
+  const stored = load();
+  const accessToken = decodeSecret(stored.authAccessToken);
+  if (!accessToken) return null;
+  return {
+    accessToken,
+    email: typeof stored.authEmail === "string" ? stored.authEmail.trim() : "",
+  };
+}
+
+export function setAuthSession(session: StoredAuthSession): AuthSessionSaveResult {
+  const normalized: StoredAuthSession = {
+    accessToken: session.accessToken,
+    email: session.email.trim(),
+  };
+  memoryAuthSession = normalized;
+
+  const previousCache = cache;
+  const stored = load();
+  const next: StoredSettings = {
+    ...stored,
+    authAccessToken: encodeSecret(normalized.accessToken),
+    authEmail: normalized.email,
+  };
+  try {
+    save(next);
+    return { persisted: true };
+  } catch {
+    // Keep cache aligned with what is on disk while keeping the session live in memory.
+    cache = previousCache;
+    console.warn("[auth] could not persist session to disk; keeping session in memory only.");
+    return {
+      persisted: false,
+      warning:
+        "Could not save your session to disk; it will stay active only until you close the app.",
+    };
+  }
+}
+
+export function clearAuthSession(): void {
+  memoryAuthSession = null;
+  const previousCache = cache;
+  const stored = load();
+  if (stored.authAccessToken === undefined && stored.authEmail === undefined) {
+    return;
+  }
+  const next: StoredSettings = { ...stored };
+  delete next.authAccessToken;
+  delete next.authEmail;
+  try {
+    save(next);
+  } catch {
+    cache = previousCache;
+    console.warn("[auth] could not remove persisted session from disk; cleared in memory.");
+  }
 }

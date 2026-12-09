@@ -154,6 +154,8 @@ export const EMPTY_FILES_ROOT: FilesRootState = {
   fileError: null,
 };
 
+export type AuthStatus = "checking" | "unauthenticated" | "authenticated" | "network_error";
+
 export type SettingsTab =
   | "general"
   | "appearance"
@@ -189,6 +191,10 @@ const EMPTY_CHAT: ChatState = {
 };
 
 type AppState = {
+  /** Entry-guard auth state. The accessToken never enters renderer state. */
+  authStatus: AuthStatus;
+  authEmail: string | null;
+  authNetworkError: string | null;
   settings: AppSettings | null;
   connection: ConnectionState | null;
   agents: AgentSummary[];
@@ -349,6 +355,9 @@ type AppState = {
   appearancePreferences: AppearancePreferences;
   newAgentOpen: boolean;
 
+  checkAuthSession: () => Promise<void>;
+  login: (email: string, password: string) => Promise<{ ok: true } | { ok: false; message: string }>;
+  logout: () => Promise<void>;
   bootstrap: () => Promise<void>;
   handleEvent: (event: AppEvent) => void;
   refreshAgents: () => Promise<void>;
@@ -559,6 +568,9 @@ function initialAppearanceState(): AppearancePreferences {
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
+  authStatus: "checking",
+  authEmail: null,
+  authNetworkError: null,
   settings: null,
   connection: null,
   ...CLEARED,
@@ -573,6 +585,73 @@ export const useAppStore = create<AppState>((set, get) => ({
   generalPreferences: DEFAULT_GENERAL_PREFERENCES,
   appearancePreferences: initialAppearanceState(),
   newAgentOpen: false,
+
+  checkAuthSession: async () => {
+    set({ authStatus: "checking", authNetworkError: null });
+    try {
+      const result = await api.checkAuthSession();
+      if (result.status === "authenticated") {
+        set({
+          authStatus: "authenticated",
+          authEmail: result.email,
+          authNetworkError: null,
+        });
+      } else if (result.status === "unauthenticated") {
+        set({
+          authStatus: "unauthenticated",
+          authEmail: null,
+          authNetworkError: null,
+        });
+      } else {
+        set({
+          authStatus: "network_error",
+          authNetworkError: result.message,
+        });
+      }
+    } catch {
+      set({
+        authStatus: "network_error",
+        authNetworkError: "Could not verify your session. Check your connection and try again.",
+      });
+    }
+  },
+
+  login: async (email, password) => {
+    try {
+      const result = await api.authLogin({ email, password });
+      if (result.ok) {
+        set({
+          authStatus: "authenticated",
+          authEmail: result.email,
+          authNetworkError: null,
+          ...(result.persistenceWarning ? { notice: result.persistenceWarning } : {}),
+        });
+        return { ok: true };
+      }
+      return { ok: false, message: result.message };
+    } catch {
+      return { ok: false, message: "Could not sign in right now. Please try again." };
+    }
+  },
+
+  logout: async () => {
+    await api.authLogout().catch(() => undefined);
+    set({
+      ...CLEARED,
+      settings: null,
+      connection: null,
+      drafts: {},
+      cwdOverrides: {},
+      modelOverrides: {},
+      effortOverrides: {},
+      stagedAttachments: [],
+      stagedFiles: [],
+      newAgentOpen: false,
+      authStatus: "unauthenticated",
+      authEmail: null,
+      authNetworkError: null,
+    });
+  },
 
   bootstrap: async () => {
     const [settings, connection] = await Promise.all([api.getSettings(), api.getConnection()]);

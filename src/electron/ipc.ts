@@ -129,6 +129,13 @@ import {
   syncDeviceStatus,
 } from "./libs/skills.js";
 import { describeError } from "./libs/transcript.js";
+import {
+  authLogin,
+  authLogout,
+  checkAuthSession,
+  isAuthSessionVerified,
+  redactAuthSecrets,
+} from "./libs/auth.js";
 import { validateEventFrame } from "./util.js";
 
 type Handlers = {
@@ -231,7 +238,21 @@ async function pickImageFile(): Promise<string | null> {
   return result.canceled ? null : (result.filePaths[0] ?? null);
 }
 
+const PUBLIC_IPC_METHODS = new Set<keyof AppRequests>([
+  "checkAuthSession",
+  "authLogin",
+  "authLogout",
+  "getAppearancePreferences",
+]);
+
 const handlers: Handlers = {
+  checkAuthSession: () => checkAuthSession(),
+  authLogin: (input) => authLogin(input),
+  authLogout: async () => {
+    shutdownAdoption();
+    stopRemoteEnv();
+    await authLogout();
+  },
   getSettings,
   listComputers: () => listComputers(),
   getConversationEnv,
@@ -601,15 +622,19 @@ export function registerIpc(options?: { loginItem?: LoginItemBridge }): void {
     }
   });
   for (const [name, handler] of Object.entries(handlers)) {
+    const methodName = name as keyof AppRequests;
     ipcMain.handle(`app:${name}`, async (event, ...args: unknown[]) => {
       // Errors cross the bridge as data so the renderer sees the real message
       // instead of Electron's "Error invoking remote method" wrapper.
       try {
         validateEventFrame(event.senderFrame);
+        if (!PUBLIC_IPC_METHODS.has(methodName) && !isAuthSessionVerified()) {
+          throw new Error("Authentication required.");
+        }
         const value = await (handler as (...input: unknown[]) => unknown)(...args);
         return { ok: true, value };
       } catch (error) {
-        return { ok: false, error: describeError(error) };
+        return { ok: false, error: redactAuthSecrets(describeError(error)) };
       }
     });
   }

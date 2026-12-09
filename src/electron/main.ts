@@ -11,6 +11,7 @@ import {
 import { execFileSync, execSync } from "node:child_process";
 import { join } from "node:path";
 import { broadcast, registerIpc } from "./ipc.js";
+import { isAuthSessionVerified, redactAuthSecrets } from "./libs/auth.js";
 import { disconnect, initRuntime } from "./libs/runtime.js";
 import { getAppearanceSettings, getGeneralSettings } from "./libs/settings.js";
 import type { AppEvent, LoginItemStatus } from "./types.js";
@@ -150,6 +151,7 @@ function inheritShellPath(): void {
 }
 
 function sendMenuCommand(command: Extract<AppEvent, { type: "menu" }>["command"]): void {
+  if (!isAuthSessionVerified()) return;
   if (!mainWindow) createWindow();
   mainWindow?.show();
   broadcast({ type: "menu", command });
@@ -275,10 +277,12 @@ function createWindow(): void {
   // are invisible from main and present as an unexplained blank window.
   if (isDev()) {
     mainWindow.webContents.on("console-message", (details) => {
-      console.log(`[renderer:${details.level}] ${details.sourceId}:${details.lineNumber} ${details.message}`);
+      console.log(
+        `[renderer:${details.level}] ${details.sourceId}:${details.lineNumber} ${redactAuthSecrets(details.message)}`,
+      );
     });
     mainWindow.webContents.on("did-fail-load", (_event, code, desc, url) => {
-      console.log(`[renderer:did-fail-load] ${code} ${desc} ${url}`);
+      console.log(`[renderer:did-fail-load] ${code} ${redactAuthSecrets(desc)} ${url}`);
     });
   }
 

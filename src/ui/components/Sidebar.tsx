@@ -15,6 +15,7 @@ import {
   ClockIcon,
   FolderIcon,
   HistoryIcon,
+  LogOutIcon,
   MemoryIcon,
   MoreIcon,
   PlugIcon,
@@ -371,6 +372,8 @@ export function Sidebar() {
   const openConnectors = useAppStore((state) => state.openConnectors);
   const schedulesOpen = useAppStore((state) => state.view === "schedules");
   const openSettings = useAppStore((state) => state.openSettings);
+  const authEmail = useAppStore((state) => state.authEmail);
+  const logout = useAppStore((state) => state.logout);
   const memoryOpen = useAppStore((state) => state.view === "memory");
   const archivedOpen = useAppStore((state) => state.view === "archived");
   const skillsOpen = useAppStore((state) => state.view === "skills");
@@ -660,16 +663,34 @@ export function Sidebar() {
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border px-3.5 py-2.5">
-        <button
-          type="button"
-          onClick={() => openSettings("general")}
-          aria-label="Settings"
-          title="Settings"
-          className="shrink-0 rounded-lg p-1.5 text-muted hover:bg-ink-900/8 hover:text-ink-800 transition-colors"
-        >
-          <SettingsIcon className="h-4 w-4" />
-        </button>
+      <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border px-3.5 py-2.5">
+        <div className="min-w-0 flex-1">
+          {authEmail && (
+            <span className="block truncate text-xs text-muted" title={authEmail}>
+              {authEmail}
+            </span>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => void logout()}
+            aria-label="Sign out"
+            title="Sign out"
+            className="shrink-0 rounded-lg p-1.5 text-muted hover:bg-ink-900/8 hover:text-ink-800 transition-colors"
+          >
+            <LogOutIcon className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => openSettings("general")}
+            aria-label="Settings"
+            title="Settings"
+            className="shrink-0 rounded-lg p-1.5 text-muted hover:bg-ink-900/8 hover:text-ink-800 transition-colors"
+          >
+            <SettingsIcon className="h-4 w-4" />
+          </button>
+        </div>
       </div>
 
       {renaming && <RenameDialog conversation={renaming} onClose={() => setRenaming(null)} />}

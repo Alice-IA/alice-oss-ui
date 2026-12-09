@@ -546,7 +546,29 @@ export type ExecutionMode = "local" | "remote-env" | "cloud-only";
 
 export type RemoteEnvStatus = { running: boolean; effectiveName: string | null; connectionId: string | null };
 
+/**
+ * Auth session state exposed to the renderer.
+ * The accessToken NEVER leaves the main process; the renderer only learns the
+ * session status and the signed-in email.
+ */
+export type AuthSessionCheckResult =
+  | { status: "authenticated"; email: string }
+  | { status: "unauthenticated" }
+  | { status: "network_error"; message: string };
+
+export type AuthLoginInput = {
+  email: string;
+  password: string;
+};
+
+export type AuthLoginResult =
+  | { ok: true; email: string; persistenceWarning?: string }
+  | { ok: false; message: string };
+
 export type AppRequests = {
+  checkAuthSession(): AuthSessionCheckResult;
+  authLogin(input: AuthLoginInput): AuthLoginResult;
+  authLogout(): void;
   getSettings(): AppSettings;
   listComputers(): ComputerSummary[];
   getConversationEnv(conversationId: string): ConversationEnv;

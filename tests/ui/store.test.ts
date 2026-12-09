@@ -47,6 +47,9 @@ function createBridge() {
   return {
     platform: "darwin",
     onEvent: vi.fn(() => () => undefined),
+    checkAuthSession: vi.fn(async () => ({ status: "authenticated" as const, email: "user@example.com" })),
+    authLogin: vi.fn(async () => ({ ok: true as const, email: "user@example.com" })),
+    authLogout: vi.fn(async () => undefined),
     getSettings: vi.fn(async () => settings),
     updateSettings: vi.fn(async () => settings),
     getConnection: vi.fn(),

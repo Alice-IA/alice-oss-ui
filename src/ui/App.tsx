@@ -6,6 +6,7 @@ import { BrainDebugView } from "./components/BrainDebugView";
 import { ChatView } from "./components/ChatView";
 import { ConnectorsView } from "./components/ConnectorsView";
 import { FilesView } from "./components/FilesView";
+import { AuthCheckingView, AuthRetryView, LoginView } from "./components/LoginView";
 import { MemoryView } from "./components/MemoryView";
 import { SchedulesView } from "./components/SchedulesView";
 import { SkillsView } from "./components/SkillsView";
@@ -48,25 +49,17 @@ function Notice() {
   );
 }
 
-export default function App() {
-  const isBrainDebug =
-    typeof window !== "undefined" &&
-    new URLSearchParams(window.location.search).get("debug") === "brain";
+function AuthenticatedApp() {
   const view = useAppStore((state) => state.view);
   // Keyed by agent so switching agents starts the memory view fresh.
   const agentId = useAppStore((state) => state.agentId);
-  const theme = useAppStore((state) => state.appearancePreferences.theme);
-  const accentColor = useAppStore((state) => state.appearancePreferences.accentColor);
-  const textSize = useAppStore((state) => state.appearancePreferences.textSize);
   const backgroundUrl = useAppStore((state) => state.appearancePreferences.backgroundUrl);
   const backgroundBlur = useAppStore((state) => state.appearancePreferences.backgroundBlur);
-  const zoom = TEXT_SIZE_ZOOM[textSize] ?? 1;
 
   // Full-window settings views own the whole window (no app sidebar).
   const fullWindow = view === "settings" || view === "agentSettings";
 
   useEffect(() => {
-    if (isBrainDebug) return;
     const { handleEvent, bootstrap, setNotice } = useAppStore.getState();
     // Subscribe before the first fetch so no state change is missed.
     const unsubscribe = window.bridge.onEvent(handleEvent);
@@ -74,16 +67,7 @@ export default function App() {
       setNotice(error instanceof Error ? error.message : String(error));
     });
     return unsubscribe;
-  }, [isBrainDebug]);
-
-  useEffect(() => {
-    if (typeof window.matchMedia !== "function") return;
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const sync = () => applyAppearanceToDocument({ theme, accentColor }, media.matches);
-    sync();
-    media.addEventListener("change", sync);
-    return () => media.removeEventListener("change", sync);
-  }, [theme, accentColor]);
+  }, []);
 
   // The same conversation can be written from another client — the CLI, another
   // machine, chat.letta.com. The app only streams turns it started itself, so
@@ -108,19 +92,8 @@ export default function App() {
     };
   }, []);
 
-  if (isBrainDebug) {
-    return <BrainDebugView />;
-  }
-
   return (
-    <div
-      className="relative flex overflow-hidden bg-surface text-ink-900"
-      style={
-        zoom === 1
-          ? { height: "100vh", width: "100vw" }
-          : { zoom, height: `calc(100vh / ${zoom})`, width: `calc(100vw / ${zoom})` }
-      }
-    >
+    <>
       {view === "chat" && backgroundUrl && (
         <>
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -165,6 +138,61 @@ export default function App() {
       <NewAgentDialog />
       <AuthBanner />
       <Notice />
+    </>
+  );
+}
+
+export default function App() {
+  const isBrainDebug =
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("debug") === "brain";
+  const authStatus = useAppStore((state) => state.authStatus);
+  const authNetworkError = useAppStore((state) => state.authNetworkError);
+  const checkAuthSession = useAppStore((state) => state.checkAuthSession);
+  const theme = useAppStore((state) => state.appearancePreferences.theme);
+  const accentColor = useAppStore((state) => state.appearancePreferences.accentColor);
+  const textSize = useAppStore((state) => state.appearancePreferences.textSize);
+  const zoom = TEXT_SIZE_ZOOM[textSize] ?? 1;
+
+  useEffect(() => {
+    if (isBrainDebug) return;
+    void checkAuthSession();
+  }, [isBrainDebug, checkAuthSession]);
+
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const sync = () => applyAppearanceToDocument({ theme, accentColor }, media.matches);
+    sync();
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, [theme, accentColor]);
+
+  if (isBrainDebug) {
+    return <BrainDebugView />;
+  }
+
+  return (
+    <div
+      className="relative flex overflow-hidden bg-surface text-ink-900"
+      style={
+        zoom === 1
+          ? { height: "100vh", width: "100vw" }
+          : { zoom, height: `calc(100vh / ${zoom})`, width: `calc(100vw / ${zoom})` }
+      }
+    >
+      {authStatus === "checking" ? (
+        <AuthCheckingView />
+      ) : authStatus === "network_error" ? (
+        <AuthRetryView
+          message={authNetworkError ?? "Could not verify your session. Check your connection and try again."}
+          onRetry={() => void checkAuthSession()}
+        />
+      ) : authStatus === "unauthenticated" ? (
+        <LoginView />
+      ) : (
+        <AuthenticatedApp />
+      )}
     </div>
   );
 }

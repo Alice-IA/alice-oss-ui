@@ -107,6 +107,8 @@ function GeneralSection() {
   const prefs = useAppStore((state) => state.generalPreferences);
   const loadGeneralPreferences = useAppStore((state) => state.loadGeneralPreferences);
   const updateGeneralPreferences = useAppStore((state) => state.updateGeneralPreferences);
+  const authEmail = useAppStore((state) => state.authEmail);
+  const logout = useAppStore((state) => state.logout);
 
   useEffect(() => {
     void loadGeneralPreferences();
@@ -166,6 +168,22 @@ function GeneralSection() {
           note={!prefs.loginItem.supported ? prefs.loginItem.reason : undefined}
           onChange={(startAtLogin) => toggle({ startAtLogin })}
         />
+      </div>
+
+      <div className="flex items-center justify-between gap-4 border-t border-border pt-5">
+        <div className="min-w-0">
+          <div className="text-[14px] font-semibold text-ink-900">Account</div>
+          <div className="truncate text-[12px] text-muted">
+            {authEmail ? `Signed in as ${authEmail}` : "Signed in"}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => void logout()}
+          className="button-secondary shrink-0"
+        >
+          Sign out
+        </button>
       </div>
 
       <p className="text-xs text-muted">
