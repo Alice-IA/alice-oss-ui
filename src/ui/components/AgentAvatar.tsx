@@ -74,7 +74,13 @@ export function AgentAvatar({
  * Local 44px circular avatar for the user. Uses `userPictureUrl` when set,
  * otherwise falls back to the user's initial (or "Y") on the accent colour.
  */
-export function UserAvatar({ className = "" }: { className?: string }) {
+export function UserAvatar({
+  className = "",
+  fallbackName,
+}: {
+  className?: string;
+  fallbackName?: string | null;
+}) {
   const userPictureUrl = useAppStore((state) => state.appearancePreferences.userPictureUrl);
   const userName = useAppStore((state) => state.appearancePreferences.userName);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
@@ -91,12 +97,14 @@ export function UserAvatar({ className = "" }: { className?: string }) {
     );
   }
 
+  const displayName = userName?.trim() ? userName : fallbackName;
+
   return (
     <span
       aria-label="You"
       className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent text-xs font-semibold text-brand-content ${className}`.trim()}
     >
-      {fallbackUserInitial(userName)}
+      {fallbackUserInitial(displayName)}
     </span>
   );
 }
